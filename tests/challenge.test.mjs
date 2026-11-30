@@ -84,3 +84,8 @@ test("the challenge module ships with the offline cache", () => {
   const sw = readFileSync(new URL("../dist/sw.js", import.meta.url), "utf8");
   assert.ok(sw.includes('"challenge.js"'));
 });
+
+test("the storage module ships with the offline cache", () => {
+  const sw = readFileSync(new URL("../dist/sw.js", import.meta.url), "utf8");
+  assert.ok(sw.includes('"storage.js"'));
+});

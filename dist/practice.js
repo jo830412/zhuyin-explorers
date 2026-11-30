@@ -101,7 +101,7 @@ function pictureQuestion(progress, { day, previousTarget, random }) {
       image: item.image, imageAlt: item.alt,
       ask: "「" + item.focus + "」" + item.position + "的音是哪一個？",
       cue: "聽聽看「" + item.focus + "」" + item.position + "的聲音",
-      word: item.word, focus: item.focus, reading: item.reading,
+      word: item.word, focus: item.focus, reading: item.reading, position: item.position,
     },
   };
 }

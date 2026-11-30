@@ -20,13 +20,40 @@ export function createMathProgress() {
   return { version: 1, level: 0, unlocked: 0, history: [], rounds: [] };
 }
 
-/** 讀回存檔；格式不對就給一份新的。 */
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isCount = value => Number.isInteger(value) && value >= 0;
+const isLevel = value => Number.isInteger(value) && value >= 0 && value < mathLevels.length;
+const isDay = value => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value + "T00:00:00Z");
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+};
+const mathOutcomes = ["first", "hint", "shown"];
+
+/**
+ * 檢查數學紀錄的格式，回傳可以直接使用的紀錄；有問題時丟出家長看得懂的錯誤。
+ * 匯入與打開 App 時都用，壞掉的紀錄不會被悄悄換成空白再蓋掉原本的資料。
+ * 只有「目前關卡超過已打開的關卡」這種小問題會直接拉回來。
+ */
+export function validateMath(data) {
+  const fine = isObject(data) && Array.isArray(data.history) && Array.isArray(data.rounds)
+    && (data.level === undefined || isCount(data.level)) && (data.unlocked === undefined || isCount(data.unlocked))
+    && data.history.every(item => isObject(item) && isDay(item.date) && isLevel(item.level)
+      && typeof item.key === "string" && mathOutcomes.includes(item.outcome))
+    && data.rounds.every(item => isObject(item) && isDay(item.date) && isLevel(item.level)
+      && isCount(item.first) && isCount(item.total) && item.first <= item.total);
+  if (!fine) throw new Error("數學紀錄格式有問題，請回原本的地方重新複製完整紀錄。");
+  const unlocked = Math.min(data.unlocked ?? 0, mathLevels.length - 1);
+  return { ...createMathProgress(), ...data, unlocked, level: Math.min(data.level ?? 0, unlocked) };
+}
+
+/** 讀回存檔；格式不對就給一份新的（只用在測試與舊流程，App 啟動改用 validateMath）。 */
 export function normalizeMath(data) {
-  const fresh = createMathProgress();
-  if (!data || typeof data !== "object" || !Array.isArray(data.history) || !Array.isArray(data.rounds)) return fresh;
-  const clampLevel = n => Math.min(mathLevels.length - 1, Math.max(0, Number.isInteger(n) ? n : 0));
-  const unlocked = clampLevel(data.unlocked);
-  return { ...fresh, ...data, unlocked, level: Math.min(clampLevel(data.level), unlocked) };
+  try {
+    return validateMath(data);
+  } catch {
+    return createMathProgress();
+  }
 }
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -216,14 +243,19 @@ export function factLabel(key) {
   return key.replace("+", " + ").replace("-", " − ");
 }
 
-/** 從「搬移學習紀錄」的文字裡取出數學紀錄；舊版的紀錄沒有數學就回傳 null。 */
+/**
+ * 從「搬移學習紀錄」的文字裡取出數學紀錄；舊版的紀錄沒有數學就回傳 null。
+ * 有數學但格式壞掉時丟出錯誤，不會變成空白紀錄蓋掉原本的資料。
+ */
 export function mathFromTransfer(text) {
+  let data;
   try {
-    const data = JSON.parse(String(text ?? "").trim());
-    return data?.math ? normalizeMath(data.math) : null;
+    data = JSON.parse(String(text ?? "").trim());
   } catch {
     return null;
   }
+  if (!isObject(data) || data.math === undefined) return null;
+  return validateMath(data.math);
 }
 
 export function mathRoundsOn(math, day) {

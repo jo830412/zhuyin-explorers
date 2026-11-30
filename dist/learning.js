@@ -22,6 +22,10 @@ const tips = {
   ㄌ: "舌尖碰到上排牙齒後面，讓氣從舌頭兩邊出去。",
   ㄍ: "抬起舌頭後面再放開，這個音不用特別吹氣。",
   ㄎ: "像念 ㄍ 一樣抬起舌頭後面，放開時多送一口氣。",
+  ㄏ: "舌頭後面抬高，靠近喉嚨但不要碰到，讓氣輕輕擦出去，像對手哈氣。",
+  ㄐ: "嘴角往兩邊拉開，舌頭前面貼住上面再放開，這個音不用特別吹氣。",
+  ㄑ: "像念 ㄐ 一樣嘴角拉開，放開時多送一口氣，手放在嘴巴前面會感覺到風。",
+  ㄒ: "嘴角拉開，舌頭前面靠近上面但不要碰到，讓氣從中間細細地出去。",
 };
 
 export const cards = symbols.map((symbol, index) => {
@@ -64,14 +68,106 @@ export function parseProgress(text) {
   } catch {
     throw new Error("看不懂這段文字，請確認整段紀錄都有貼上。");
   }
-  const progress = data?.app === exportTag ? data.progress : data;
-  const entries = progress?.entries;
-  if (!entries || typeof entries !== "object" || Array.isArray(entries) || !Array.isArray(progress.sessions)) {
+  return validateProgress(data?.app === exportTag ? data.progress : data);
+}
+
+const outcomes = ["independent", "hint", "model"];
+const gameOutcomes = ["first", "hint", "shown"];
+const phases = ["review", "ready", "learn"];
+const isObject = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
+const isCount = value => Number.isInteger(value) && value >= 0;
+
+/** 有效的日期字串，例如 2026-11-30。 */
+export function isDay(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value + "T00:00:00Z");
+  return !Number.isNaN(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+/**
+ * 檢查學習紀錄的格式，回傳可以直接使用的紀錄；有問題時丟出家長看得懂的錯誤。
+ * 匯入與每次打開 App 讀檔都用這個函式，避免壞掉的紀錄蓋掉原本的資料或讓畫面當掉。
+ * 缺少的新欄位用預設值，不認得的擴充欄位原樣保留。
+ */
+export function validateProgress(progress) {
+  if (!isObject(progress) || !isObject(progress.entries) || !Array.isArray(progress.sessions)) {
     throw new Error("這段文字不是注音探險隊的學習紀錄。");
   }
-  const unknown = Object.keys(entries).filter(symbol => !cardBySymbol[symbol]);
+  const unknown = Object.keys(progress.entries).filter(symbol => !cardBySymbol[symbol]);
   if (unknown.length) throw new Error("紀錄裡有看不懂的符號：" + unknown.join("、"));
-  return { ...progress, draft: progress.draft ?? null, lastSession: progress.lastSession ?? null };
+  const problem = where => {
+    throw new Error(`認讀紀錄格式有問題（${where}），請回原本的地方重新複製完整紀錄。`);
+  };
+  const entries = progress.entries;
+  const learned = symbol => Object.hasOwn(entries, symbol);
+  const symbolList = (list, known) => Array.isArray(list)
+    && list.every(symbol => typeof symbol === "string" && (known ? learned(symbol) : Boolean(cardBySymbol[symbol])))
+    && new Set(list).size === list.length;
+  const graded = (list, queue) => Array.isArray(list) && list.length <= queue.length
+    && list.every((item, i) => isObject(item) && item.symbol === queue[i] && outcomes.includes(item.outcome));
+
+  for (const [symbol, entry] of Object.entries(entries)) {
+    if (!isObject(entry)) problem(`${symbol} 的內容`);
+    if (entry.learned !== undefined && !isDay(entry.learned)) problem(`${symbol} 的學習日期`);
+    if (entry.recall !== undefined && !(Array.isArray(entry.recall)
+      && entry.recall.every(item => isObject(item) && isDay(item.day) && outcomes.includes(item.outcome)))) {
+      problem(`${symbol} 的口頭紀錄`);
+    }
+    const game = entry.game;
+    if (game !== undefined && !(isObject(game) && isCount(game.count) && isDay(game.day) && gameOutcomes.includes(game.outcome))) {
+      problem(`${symbol} 的舊遊戲紀錄`);
+    }
+    if (entry.practice !== undefined) {
+      if (!isObject(entry.practice)) problem(`${symbol} 的小遊戲紀錄`);
+      for (const stat of Object.values(entry.practice)) {
+        const fine = isObject(stat) && ["count", "first", "hint", "shown"].every(key => isCount(stat[key]))
+          && (stat.lastDay === undefined || isDay(stat.lastDay))
+          && (stat.lastOutcome === undefined || gameOutcomes.includes(stat.lastOutcome));
+        if (!fine) problem(`${symbol} 的小遊戲紀錄`);
+      }
+    }
+  }
+
+  const session = (item, where) => {
+    const fine = isObject(item) && isDay(item.date)
+      && Array.isArray(item.reviews) && item.reviews.every(result => isObject(result) && learned(result.symbol) && outcomes.includes(result.outcome))
+      && symbolList(item.learned, true)
+      && (item.games === undefined || (Array.isArray(item.games) && item.games.every(learned)));
+    if (!fine) problem(where);
+  };
+  progress.sessions.forEach((item, i) => session(item, `第 ${i + 1} 次週末練習`));
+  if (progress.lastSession != null) session(progress.lastSession, "上次的週末練習");
+
+  const draft = progress.draft;
+  if (draft != null) {
+    if (!isObject(draft) || !phases.includes(draft.phase)) problem("練習到一半的進度");
+    const { phase, reviewQueue, reviews, learnQueue, learned: done } = draft;
+    const fine = symbolList(reviewQueue, true) && graded(reviews, reviewQueue)
+      && symbolList(learnQueue, false) && Array.isArray(done) && done.length <= learnQueue.length
+      && done.every((symbol, i) => symbol === learnQueue[i] && learned(symbol))
+      && (draft.hintVisible === undefined || typeof draft.hintVisible === "boolean")
+      && (draft.count === undefined || (isCount(draft.count) && draft.count <= 4))
+      && (phase === "review" ? reviews.length < reviewQueue.length : reviews.length === reviewQueue.length)
+      && (phase !== "learn" || done.length < learnQueue.length);
+    if (!fine) problem("練習到一半的進度");
+  }
+
+  if (progress.challenges !== undefined && !(Array.isArray(progress.challenges) && progress.challenges.every(item =>
+    isObject(item) && isDay(item.date) && Array.isArray(item.results)
+    && item.results.every(result => isObject(result) && learned(result.symbol) && outcomes.includes(result.outcome))))) {
+    problem("闖關紀錄");
+  }
+  const challenge = progress.challengeDraft;
+  if (challenge != null && !(isObject(challenge) && symbolList(challenge.queue, true) && challenge.queue.length
+    && graded(challenge.results, challenge.queue) && challenge.results.length < challenge.queue.length
+    && (challenge.hintVisible === undefined || typeof challenge.hintVisible === "boolean"))) {
+    problem("闖到一半的關卡");
+  }
+  if (progress.stars !== undefined && !(isObject(progress.stars)
+    && Object.entries(progress.stars).every(([day, count]) => isDay(day) && isCount(count)))) {
+    problem("星星紀錄");
+  }
+  return { ...progress, draft: draft ?? null, lastSession: progress.lastSession ?? null };
 }
 
 export function markLearned(progress, symbol, day) {
@@ -175,17 +271,48 @@ export function recommendNewCount(progress, reviews, day) {
   return Math.min(available, needHelp >= 2 ? 2 : 4);
 }
 
+const reviewLimit = 6;
+const symbolOrder = Object.fromEntries(symbols.map((symbol, index) => [symbol, index]));
+
+/** 這個音是哪一天學的：優先用字卡上的學習日，沒有時用那次週末練習的日期；一開始就會的 ㄈ、ㄊ 沒有學習日。 */
+function learnedDay(progress, symbol) {
+  return progress.entries[symbol]?.learned
+    ?? progress.sessions.find(session => session.learned?.includes(symbol))?.date
+    ?? null;
+}
+
+/**
+ * 週末複習的優先群，數字越小越先選（依家長記錄的口頭認讀，包含闖關）：
+ * 0 最新一批的新音，學習日之後還沒有口頭抽查（同一天跟讀、同一天答對都不算）
+ * 1 最近一次口頭需要提示或示範
+ * 2 學過但學習日之後還沒有口頭紀錄
+ * 3 自己念對、已到複習日期
+ * 4 自己念對、還沒到期的熟音
+ */
+export function reviewGroup(progress, symbol, day) {
+  const entry = progress.entries[symbol] ?? {};
+  const recall = entry.recall ?? [];
+  const since = learnedDay(progress, symbol);
+  const checked = since ? recall.some(item => item.day > since) : recall.length > 0;
+  if (!checked && progress.lastSession?.learned?.includes(symbol)) return 0;
+  const last = recall.at(-1);
+  if (last && last.outcome !== "independent") return 1;
+  if (!checked) return 2;
+  return reviewPriority(entry, day) === 2 ? 3 : 4;
+}
+
+/**
+ * 週末複習最多 6 張已學的音。先依優先群，同一群裡口頭抽查日期較久的先選，
+ * 日期相同用固定的符號順序，所以弱音很多時，這輪沒選到的下輪會輪到。選好後再打亂畫面順序。
+ */
 export function makeReview(progress, day) {
-  const recent = progress.lastSession?.learned?.length
-    ? progress.lastSession.learned
-    : Object.keys(progress.entries).length <= previous.length
-      ? previous
-      : [];
-  const old = shuffle(Object.keys(progress.entries).filter(symbol => !recent.includes(symbol)));
-  old.sort((a, b) => reviewPriority(progress.entries[b], day) - reviewPriority(progress.entries[a], day));
-  // 最多 6 張；舊音依 reviewPriority 排序，闖關或抽查時沒念出來的音排最前面。
-  const limit = recent.length ? Math.max(2, 6 - recent.length) : 6;
-  return shuffle([...recent, ...old.slice(0, limit)]);
+  const learned = Object.keys(progress.entries).filter(symbol => cardBySymbol[symbol]);
+  const group = Object.fromEntries(learned.map(symbol => [symbol, reviewGroup(progress, symbol, day)]));
+  const lastCheck = symbol => progress.entries[symbol]?.recall?.at(-1)?.day ?? "";
+  const picked = learned
+    .sort((a, b) => group[a] - group[b] || lastCheck(a).localeCompare(lastCheck(b)) || symbolOrder[a] - symbolOrder[b])
+    .slice(0, reviewLimit);
+  return shuffle(picked);
 }
 
 export function makeGame(progress, day, previousSymbol) {

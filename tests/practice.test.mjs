@@ -51,7 +51,7 @@ test("with two valid targets the next question avoids the previous target", () =
 
 test("with a single valid target the same question may repeat", () => {
   const p = createProgress();
-  p.entries = { ㄈ: {}, ㄐ: {} }; // 只有 ㄈ 有圖
+  p.entries = { ㄈ: {}, ㄓ: {} }; // 只有 ㄈ 有圖（ㄓ 還沒有看圖題）
   const first = makeQuestion(p, { kind: "picture", day, random: () => 0 });
   assert.equal(first.target, "ㄈ");
   const next = makeQuestion(p, { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.7 });
@@ -112,7 +112,7 @@ test("picture questions name the word without revealing the answer symbol", () =
 
 test("picture content matches the cards and ships with the offline cache", () => {
   const sw = readFileSync(new URL("sw.js", dist), "utf8");
-  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄅ", "ㄆ", "ㄇ", "ㄉ"]);
+  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄅ", "ㄆ", "ㄇ", "ㄉ", "ㄏ", "ㄐ", "ㄑ", "ㄒ"]);
   for (const item of pictureItems) {
     assert.ok(cardBySymbol[item.symbol]);
     assert.ok(item.word.includes(item.focus));
@@ -197,4 +197,48 @@ test("contrast suggests the pair that the teaching order completes first", () =>
   assert.deepEqual(practiceAvailability(createProgress(), "contrast").pair, ["ㄋ", "ㄌ"], "雖然 ㄊ 已會，ㄋㄌ 會先學到");
   const p = learn(createProgress(), ["ㄋ", "ㄍ"]);
   assert.deepEqual(practiceAvailability(p, "contrast"), { ready: false, needs: ["ㄌ"], pair: ["ㄋ", "ㄌ"] });
+});
+
+test("the batch ㄏㄐㄑㄒ has tips, pictures, readings and the pairs it needs", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄅ", "ㄆ", "ㄇ", "ㄉ"]);
+  const batch = newCards(p, 4);
+  assert.deepEqual(batch, ["ㄏ", "ㄐ", "ㄑ", "ㄒ"], "照教學順序是這一批");
+  const sw = readFileSync(new URL("sw.js", dist), "utf8");
+  const license = readFileSync(new URL("assets/practice/license.txt", dist), "utf8");
+  for (const symbol of batch) {
+    const card = cardBySymbol[symbol];
+    assert.ok(card.tip && card.tip.length <= 60, symbol + " 有簡短的發音提示");
+    assert.ok(card.reading.startsWith(symbol), `${card.word} 的讀音 ${card.reading} 以 ${symbol} 開頭`);
+    const item = pictureItems.find(entry => entry.symbol === symbol);
+    assert.ok(item, symbol + " 有看圖題");
+    assert.ok(item.word.includes(item.focus) && item.reading.startsWith(symbol), `${item.focus}（${item.reading}）`);
+    assert.equal(item.position, "開頭");
+    assert.ok(!item.alt.includes(symbol));
+    const file = new URL(item.image, dist);
+    assert.ok(existsSync(file), item.image);
+    assert.match(readFileSync(file, "utf8"), /^<svg[^>]+viewBox="0 0 240 240"/, item.image + " 是 240×240 的 SVG");
+    assert.ok(sw.includes(`"${item.image}"`), "sw.js 預載 " + item.image);
+    assert.ok(license.includes(item.image.split("/").at(-1)), "授權說明列出 " + item.image);
+  }
+  learn(p, batch);
+  const pairs = new Set();
+  for (let i = 0; i < 60; i++) {
+    const q = makeQuestion(p, { kind: "contrast", day, random: () => (i + 0.5) / 60 });
+    pairs.add([...q.choices].sort().join(""));
+  }
+  assert.ok(pairs.has(["ㄐ", "ㄑ"].sort().join("")), "送氣與不送氣 ㄐㄑ");
+  assert.ok(pairs.has(["ㄈ", "ㄏ"].sort().join("")), "常混的 ㄈㄏ");
+  const onlyJ = learn(createProgress(), ["ㄐ"]);
+  assert.ok([0, 0.5, 0.99].every(r => {
+    const q = makeQuestion(onlyJ, { kind: "contrast", day, random: () => r });
+    return !q || !q.choices.includes("ㄐ");
+  }), "ㄑ 還沒學時不出 ㄐㄑ");
+});
+
+test("the picture question carries its sound position from the content to the speech", () => {
+  const p = learn(createProgress(), ["ㄒ"]);
+  const q = makeQuestion(p, { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.99 });
+  assert.equal(q.target, "ㄒ");
+  assert.equal(q.prompt.position, "開頭");
+  assert.equal(q.prompt.label, "西瓜的西");
 });

@@ -46,9 +46,9 @@ export function hasBopomofo(text) {
   return bopomofo.test(String(text ?? ""));
 }
 
-/** 看圖題念給孩子聽的題目，例如「斑馬的斑。斑，開頭的音是哪一個？」 */
+/** 看圖題念給孩子聽的題目，例如「斑馬的斑。斑，開頭的音是哪一個？」位置跟著題庫，和畫面上的題目一致。 */
 export function pictureQuestionSpeech(prompt) {
-  return `${prompt.word}的${prompt.focus}。${prompt.focus}，開頭的音是哪一個？`;
+  return `${prompt.word}的${prompt.focus}。${prompt.focus}，${prompt.position ?? "開頭"}的音是哪一個？`;
 }
 
 export const sayItSpeech = {

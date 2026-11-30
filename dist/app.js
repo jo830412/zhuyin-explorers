@@ -1,7 +1,7 @@
 
 import {
   cards, cardBySymbol, createProgress, today, firstCards, makeReview, newCards,
-  markLearned, recordRecall, skillLevel, exportProgress, parseProgress,
+  markLearned, recordRecall, skillLevel, exportProgress, parseProgress, validateProgress,
   recordPractice, starsOn, dailyGoal, practiceSummary, recommendNewCount, stickerDays,
 } from "./learning.js";
 import {
@@ -12,10 +12,11 @@ import {
   pickChineseVoice, mandarinVoices, voiceQuality, voiceLabel, speakable, pictureQuestionSpeech, sayItSpeech,
 } from "./speech.js";
 import {
-  mathStorageKey, mathLevels, mathRoundSize, createMathProgress, normalizeMath, equationText, mathQuestionSpeech,
+  mathStorageKey, mathLevels, mathRoundSize, createMathProgress, validateMath, equationText, mathQuestionSpeech,
   mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
   recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn,
 } from "./math.js";
+import { writeAll, readSaved } from "./storage.js";
 
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
@@ -23,12 +24,13 @@ const storageKey = "zhuyin-weekend-progress-v1";
 const ratings = { independent: "自己答對", hint: "提示後答對", model: "需要示範" };
 let progress = createProgress();
 let storageError = false;
-try {
-  const saved = JSON.parse(localStorage.getItem(storageKey));
-  if (saved?.entries && Array.isArray(saved.sessions)) progress = saved;
-} catch {
-  storageError = true;
-}
+// 打開 App 時讀到壞掉的紀錄：先不覆蓋，顯示復原畫面讓家長複製原始資料、重新匯入，或自己選擇清除。
+// { progress: { raw, error } | null, math: { raw, error } | null }
+const broken = { progress: null, math: null };
+const savedProgress = readSaved(localStorage, storageKey, validateProgress);
+if (savedProgress.data) progress = savedProgress.data;
+else if (savedProgress.raw !== null) broken.progress = { raw: savedProgress.raw, error: savedProgress.error };
+else if (savedProgress.error) storageError = true;
 
 let screen = "home";
 // 一題練習的畫面狀態：{ kind, state, cueVisible, audioError, retry }
@@ -43,11 +45,11 @@ let noticeTimer;
 
 // 數學小遊戲的紀錄，和注音分開存。
 let math = createMathProgress();
-try {
-  math = normalizeMath(JSON.parse(localStorage.getItem(mathStorageKey)));
-} catch {
-  storageError = true;
-}
+const savedMath = readSaved(localStorage, mathStorageKey, validateMath);
+if (savedMath.data) math = savedMath.data;
+else if (savedMath.raw !== null) broken.math = { raw: savedMath.raw, error: savedMath.error };
+else if (savedMath.error) storageError = true;
+const recovering = () => Boolean(broken.progress || broken.math);
 // 一回合數學的畫面狀態：{ facts, index, state, results }
 let mathPlay = null;
 let mathResult = null;
@@ -59,23 +61,21 @@ function inform(message, persistent = false) {
   if (!persistent) noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
 }
 
-function save() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(progress));
-  } catch {
+const saveFailed = "這個瀏覽器目前無法儲存。這次的練習暫時只保留在畫面上，可以到「家長進度」按「複製學習紀錄」先備份。";
+
+/** 存一筆紀錄，回傳是否成功。紀錄壞掉、還在復原畫面時不寫入，避免蓋掉原始資料。 */
+function store(key, data, part) {
+  if (broken[part]) return false;
+  const result = writeAll(localStorage, [[key, JSON.stringify(data)]]);
+  if (!result.ok) {
     storageError = true;
-    inform("這個瀏覽器目前無法儲存。這次的練習暫時只保留在畫面上。", true);
+    inform(saveFailed, true);
   }
+  return result.ok;
 }
 
-function saveMath() {
-  try {
-    localStorage.setItem(mathStorageKey, JSON.stringify(math));
-  } catch {
-    storageError = true;
-    inform("這個瀏覽器目前無法儲存。這次的練習暫時只保留在畫面上。", true);
-  }
-}
+const save = () => store(storageKey, progress, "progress");
+const saveMath = () => store(mathStorageKey, math, "math");
 
 const transferText = () => exportProgress(progress, today(), { math });
 
@@ -184,6 +184,7 @@ async function exportRecords() {
   }
 }
 
+// 匯入：注音和隨附的數學都先驗證完，再問家長；確認後兩筆一起寫入，都成功才換掉畫面上的資料。
 function importRecords() {
   const text = app.querySelector("#import-text")?.value ?? "";
   if (!text.trim()) {
@@ -191,27 +192,111 @@ function importRecords() {
     return;
   }
   let imported;
+  let importedMath;
   try {
     imported = parseProgress(text);
+    importedMath = mathFromTransfer(text);
   } catch (error) {
-    inform(error.message);
+    inform(error.message, true);
     return;
   }
-  const importedMath = mathFromTransfer(text);
   const touched = Object.keys(imported.entries).length;
   const mathNote = importedMath ? `，以及數學 ${importedMath.rounds.length} 回合` : "";
   if (!window.confirm(`要匯入 ${touched} 個注音、${imported.sessions.length} 次週末練習${mathNote}的紀錄嗎？這台裝置目前的紀錄會被取代。`)) return;
+  const writes = [[storageKey, JSON.stringify(imported)]];
+  if (importedMath) writes.push([mathStorageKey, JSON.stringify(importedMath)]);
+  const result = writeAll(localStorage, writes);
+  if (!result.ok) {
+    storageError = true;
+    const part = key => key === storageKey ? "注音紀錄" : "數學紀錄";
+    inform(result.unrestored.length
+      ? `${part(result.failed)}沒有寫入，${result.unrestored.map(part).join("、")}也沒能恢復成原本的。畫面上仍是原本的紀錄，請先按「複製學習紀錄」備份，再重新匯入一次。`
+      : "這台裝置的儲存空間不夠或被瀏覽器擋住，這次沒有匯入，原本的紀錄沒有改變。", true);
+    return;
+  }
   progress = imported;
-  save();
+  broken.progress = null;
   if (importedMath) {
     math = importedMath;
-    saveMath();
+    broken.math = null;
   }
   practice = null;
   progressCard = null;
   exportFallback = false;
+  if (recovering()) {
+    render();
+    inform("注音紀錄已匯入。數學紀錄還需要處理。", true);
+    return;
+  }
+  if (screen === "recovery") screen = "home";
   render();
   inform("匯入完成。");
+}
+
+// ---- 紀錄壞掉時的復原畫面 ----
+
+const brokenNames = { progress: "注音學習紀錄", math: "數學小遊戲紀錄" };
+
+function recoveryView() {
+  const parts = Object.entries(broken).filter(([, item]) => item);
+  const items = parts.map(([part, item]) => `<li><strong>${brokenNames[part]}</strong>：${escapeHtml(item.error)}</li>`).join("");
+  const raws = parts.map(([part, item]) => `<label class="transfer-label" for="broken-${part}">${brokenNames[part]}的原始資料</label>
+    <textarea id="broken-${part}" class="transfer-text" readonly rows="4">${escapeHtml(item.raw)}</textarea>
+    <div class="actions">${button("copy-broken", "複製原始資料", "soft", part)}</div>`).join("");
+  return `<section class="progress-page">
+    <div class="section-title">
+      <div class="activity-head"><h1 tabindex="-1">學習紀錄需要處理</h1></div>
+      <p class="panel-copy">這台裝置上存的紀錄讀不出來。為了不弄丟資料，App 先不改動它。</p>
+    </div>
+    <section class="panel">
+      <ul class="history-list">${items}</ul>
+      ${raws}
+      <p class="panel-copy">建議先複製原始資料，貼到備忘錄保存。</p>
+    </section>
+    <section class="panel" aria-labelledby="recover-import-title">
+      <h2 id="recover-import-title">重新匯入</h2>
+      <p class="panel-copy">如果在別的網址或裝置還有完整紀錄，到那邊的「家長進度」按「複製學習紀錄」，再貼到這裡。</p>
+      <label class="transfer-label" for="import-text">貼上要匯入的紀錄</label>
+      <textarea id="import-text" class="transfer-text" rows="4" placeholder="在這裡長按，選「貼上」"></textarea>
+      <div class="actions">${button("import", "匯入", "primary")}</div>
+    </section>
+    <section class="panel">
+      <h2>清除並重新開始</h2>
+      <p class="panel-copy">只會清除上面讀不出來的紀錄${parts.length < 2 ? "，另一份紀錄照常保留" : ""}。清除後無法復原。</p>
+      <div class="actions">${button("reset-broken", "清除並重新開始", "outline")}</div>
+    </section>
+  </section>`;
+}
+
+async function copyBroken(part) {
+  const raw = broken[part]?.raw ?? "";
+  try {
+    await navigator.clipboard.writeText(raw);
+    inform("已複製原始資料。");
+  } catch {
+    const text = app.querySelector("#broken-" + part);
+    text?.focus();
+    text?.select();
+    inform("無法自動複製，請長按反白的文字後複製。");
+  }
+}
+
+function resetBroken() {
+  const names = Object.keys(broken).filter(part => broken[part]).map(part => brokenNames[part]).join("和");
+  if (!window.confirm(`確定要清除讀不出來的${names}，從頭開始嗎？清除後無法復原，建議先複製原始資料。`)) return;
+  const writes = [];
+  if (broken.progress) writes.push([storageKey, JSON.stringify(createProgress())]);
+  if (broken.math) writes.push([mathStorageKey, JSON.stringify(createMathProgress())]);
+  if (!writeAll(localStorage, writes).ok) {
+    inform("這台裝置目前無法儲存，沒有清除。", true);
+    return;
+  }
+  if (broken.progress) progress = createProgress();
+  if (broken.math) math = createMathProgress();
+  broken.progress = null;
+  broken.math = null;
+  open("home");
+  inform("已清除，重新開始。");
 }
 
 function icon(name) {
@@ -874,6 +959,7 @@ function progressView() {
     <section class="panel">
       <h2>近期週末練習</h2>
       ${history ? `<ul class="history-list">${history}</ul>` : '<p class="panel-copy">完成第一次週末練習後，這裡就會顯示紀錄。</p>'}
+      <p class="panel-copy">週末複習最多 6 張：剛學的那批會在之後的假日先抽查一次；接著優先複習最近需要提示或示範的音（包含闖關），再補上還沒抽查或到期的音。同樣需要複習時，越久沒抽查的越先出。</p>
       <p class="panel-copy">${storageError ? "這個瀏覽器目前無法儲存練習進度。" : "練習進度留在這台裝置的瀏覽器內。"}</p>
     </section>
     <section class="panel" aria-labelledby="transfer-title">
@@ -891,7 +977,9 @@ function progressView() {
 }
 
 function render() {
+  if (recovering()) screen = "recovery";
   app.innerHTML = ({
+    recovery: recoveryView,
     home: homeView, review: reviewView, ready: readyView, learn: learnView,
     summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
     "challenge-intro": challengeIntroView, challenge: challengeView, "challenge-done": challengeDoneView,
@@ -1279,6 +1367,8 @@ const actions = {
   "show-answer": showAnswer,
   export: exportRecords,
   import: importRecords,
+  "copy-broken": copyBroken,
+  "reset-broken": resetBroken,
   filter: value => {
     filter = value;
     progressCard = null;
@@ -1316,7 +1406,8 @@ document.addEventListener("click", event => {
 });
 
 render();
-if (storageError) inform("暫時無法讀取這台裝置上的學習紀錄。");
+if (recovering()) app.querySelector("h1")?.focus();
+else if (storageError) inform("暫時無法讀取這台裝置上的學習紀錄。");
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("./sw.js").catch(error => console.warn("離線功能暫時無法啟用。", error));
 }

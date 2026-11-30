@@ -52,6 +52,8 @@ test("speech never reads bare zhuyin symbols", () => {
 test("the picture question names the word and the sound position", () => {
   const zebra = pictureItems.find(item => item.symbol === "ㄅ");
   assert.equal(pictureQuestionSpeech(zebra), "斑馬的斑。斑，開頭的音是哪一個？");
+  assert.equal(pictureQuestionSpeech({ word: "花生", focus: "生", position: "最後" }), "花生的生。生，最後的音是哪一個？", "位置跟著題庫走");
+  assert.equal(pictureQuestionSpeech({ word: "西瓜", focus: "西" }), "西瓜的西。西，開頭的音是哪一個？", "沒寫位置時是開頭");
   assert.deepEqual(Object.keys(sayItSpeech).sort(), ["first", "hint", "shown"]);
 });
 

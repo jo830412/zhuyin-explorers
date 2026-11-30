@@ -1,14 +1,15 @@
 
-const cacheName = "zhuyin-garden-v10";
+const cacheName = "zhuyin-garden-v12";
 const appRoot = new URL("./", self.location.href);
 const index = new URL("index.html", appRoot).href;
 const assets = [
-  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js", "challenge.js", "speech.js", "math.js",
+  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js", "challenge.js", "speech.js", "math.js", "storage.js",
   "app.webmanifest", "assets/fox.webp",
   "assets/icon-180.png", "assets/icon-192.png", "assets/icon-512.png",
   "assets/practice/kite.svg", "assets/practice/rabbit.svg", "assets/practice/milk.svg",
   "assets/practice/dinosaur.svg", "assets/practice/dog.svg", "assets/practice/tadpole.svg",
   "assets/practice/zebra.svg", "assets/practice/grapes.svg", "assets/practice/cat.svg", "assets/practice/elephant.svg",
+  "assets/practice/hippo.svg", "assets/practice/chick.svg", "assets/practice/balloon.svg", "assets/practice/watermelon.svg",
   "assets/practice/license.txt",
   ...Array.from({ length: 37 }, (_, i) => "assets/audio/" + (0x3105 + i).toString(16) + ".wav"),
 ];
