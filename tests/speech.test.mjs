@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { cards } from "../dist/learning.js";
 import { pictureItems } from "../dist/practice-content.js";
-import { pickChineseVoice, speakable, hasBopomofo, pictureQuestionSpeech, sayItSpeech } from "../dist/speech.js";
+import {
+  pickChineseVoice, speakable, hasBopomofo, pictureQuestionSpeech, sayItSpeech, voiceQuality, mandarinVoices, voiceLabel,
+} from "../dist/speech.js";
 
 const voice = (name, lang) => ({ name, lang });
 
@@ -14,6 +16,24 @@ test("prefers a Taiwan Mandarin voice and never picks Cantonese", () => {
   assert.equal(pickChineseVoice([voice("Sin-ji", "zh-HK"), voice("Samantha", "en-US")]), null);
   assert.equal(pickChineseVoice([]), null);
   assert.equal(pickChineseVoice([voice("Meijia", "zh_TW")]).name, "Meijia", "Android 式的底線語系也認得");
+});
+
+test("enhanced and premium voices win over the compact one", () => {
+  const ios = (quality, lang = "zh-TW", name = "Meijia") => ({ name, lang, voiceURI: `com.apple.voice.${quality}.${lang}.${name}` });
+  const compact = ios("compact");
+  const enhanced = ios("enhanced");
+  const premium = ios("premium");
+  assert.equal(voiceQuality(compact), 0);
+  assert.equal(voiceQuality(enhanced), 1);
+  assert.equal(voiceQuality({ name: "美佳（增強）", lang: "zh-TW" }), 1);
+  assert.equal(pickChineseVoice([compact, enhanced]), enhanced);
+  assert.equal(pickChineseVoice([compact, premium, enhanced]), premium);
+  assert.equal(pickChineseVoice([ios("premium", "zh-CN", "Tingting"), compact]), compact, "台灣口音比品質重要");
+  assert.equal(pickChineseVoice([compact, enhanced], compact.voiceURI), compact, "家長選過的聲音優先");
+  assert.equal(pickChineseVoice([compact], "已經刪掉的聲音"), compact, "選過的聲音不見了就自動挑");
+  assert.deepEqual(mandarinVoices([compact, voice("Sin-ji", "zh-HK"), enhanced]), [enhanced, compact]);
+  assert.equal(voiceLabel(enhanced), "Meijia（增強）");
+  assert.equal(voiceLabel(compact), "Meijia");
 });
 
 test("speech never reads bare zhuyin symbols", () => {

@@ -8,7 +8,9 @@ import {
   practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, practiceFocus,
 } from "./practice.js";
 import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
-import { pickChineseVoice, speakable, pictureQuestionSpeech, sayItSpeech } from "./speech.js";
+import {
+  pickChineseVoice, mandarinVoices, voiceQuality, voiceLabel, speakable, pictureQuestionSpeech, sayItSpeech,
+} from "./speech.js";
 import {
   mathStorageKey, mathLevels, mathRoundSize, createMathProgress, normalizeMath, equationText, mathQuestionSpeech,
   mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
@@ -79,7 +81,7 @@ const transferText = () => exportProgress(progress, today(), { math });
 
 // 裝置設定（不是學習紀錄）：語音朗讀開關。
 const settingsKey = "zhuyin-settings-v1";
-const settings = { speech: true };
+const settings = { speech: true, voice: null };
 try {
   Object.assign(settings, JSON.parse(localStorage.getItem(settingsKey)) ?? {});
 } catch {
@@ -97,9 +99,15 @@ function saveSettings() {
 // iPad 內建語音朗讀：只念詞語和指示，注音符號本身仍播教育部錄音。
 const speechSupported = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
 let chineseVoice = null;
+let voiceOptions = [];
 let speechUnlocked = false;
+// 聲音清單在 iPad 上會晚一點才載入，載入後重新挑（家長選過的優先，否則挑增強版）。
+function refreshVoice() {
+  voiceOptions = mandarinVoices(speechSynthesis.getVoices());
+  chineseVoice = pickChineseVoice(voiceOptions, settings.voice);
+  if (screen === "progress") render();
+}
 if (speechSupported) {
-  const refreshVoice = () => { chineseVoice = pickChineseVoice(speechSynthesis.getVoices()); };
   refreshVoice();
   speechSynthesis.addEventListener?.("voiceschanged", refreshVoice);
 }
@@ -277,17 +285,27 @@ function challengeBanner() {
   </section>`;
 }
 
+const voiceSetup = "iPad「設定 → 輔助使用 → 朗讀內容 → 聲音 → 中文（台灣）」";
+
 function speechPanel() {
+  const quality = chineseVoice ? voiceQuality(chineseVoice) : 0;
   const status = !speechSupported
     ? "這個瀏覽器不支援語音朗讀，題目和例詞請家長念。"
-    : chineseVoice
-      ? `目前使用「${chineseVoice.name}」的聲音。`
-      : "還沒找到中文語音，會用系統預設的聲音。如果念起來不像中文，請到 iPad「設定 → 輔助使用 → 朗讀內容 → 聲音 → 中文（台灣）」下載語音。";
+    : !chineseVoice
+      ? `還沒找到中文語音，會用系統預設的聲音。如果念起來不像中文，請到${voiceSetup}下載語音。`
+      : quality
+        ? `目前使用「${voiceLabel(chineseVoice)}」的聲音。`
+        : `目前使用「${voiceLabel(chineseVoice)}」，是一般版的聲音，聽起來比較機械。可以到${voiceSetup}，在聲音旁按下載，選「增強」或「高品質」（免費）。下載完把這個 App 完全關掉再打開，就會自動改用。`;
+  const picker = voiceOptions.length > 1 ? `<label class="transfer-label" for="voice-select">選擇聲音</label>
+    <select id="voice-select" class="voice-select">
+      <option value="" ${settings.voice ? "" : "selected"}>自動（優先用增強版）</option>
+      ${voiceOptions.map(voice => `<option value="${escapeHtml(voice.voiceURI ?? "")}" ${settings.voice && settings.voice === voice.voiceURI ? "selected" : ""}>${escapeHtml(voiceLabel(voice))} · ${escapeHtml(voice.lang)}</option>`).join("")}
+    </select>` : "";
   return `<section class="panel" aria-labelledby="speech-title">
     <h2 id="speech-title">語音朗讀</h2>
-    <p class="panel-copy">用 iPad 內建的聲音念看圖題的題目、例詞，以及答對後的「換你大聲念一次」。注音符號本身一律播教育部錄音。</p>
+    <p class="panel-copy">用 iPad 內建的聲音念看圖題、數學題、例詞，以及答對後的「換你大聲念一次」。注音符號本身一律播教育部錄音。</p>
     <p>${status}</p>
-    ${speechSupported ? `<div class="actions">
+    ${speechSupported ? `${settings.speech ? picker : ""}<div class="actions">
       <button type="button" class="button button-outline filter" data-action="toggle-speech" data-value="" aria-pressed="${settings.speech}">語音朗讀：${settings.speech ? "開" : "關"}</button>
       ${speakButton("斑馬的斑。斑，開頭的音是哪一個？", "試聽")}
     </div>` : ""}
@@ -1279,6 +1297,16 @@ const actions = {
     }
   },
 };
+
+document.addEventListener("change", event => {
+  if (event.target.id !== "voice-select") return;
+  settings.voice = event.target.value || null;
+  saveSettings();
+  refreshVoice();
+  render();
+  app.querySelector("#voice-select")?.focus();
+  speak("有 3 個，再來 2 個，總共有幾個？");
+});
 
 document.addEventListener("click", event => {
   const target = event.target.closest("button[data-action]");

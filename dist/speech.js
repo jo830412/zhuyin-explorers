@@ -2,13 +2,39 @@
 
 const bopomofo = /[ㄅ-ㄯˊˇˋ˙]/u;
 
-/** 挑中文語音：台灣華語優先，其次中國華語；不用粵語。找不到回傳 null。 */
-export function pickChineseVoice(voices = []) {
-  const mandarin = voices.filter(voice => /^zh/i.test(voice.lang) && !/HK|yue|MO/i.test(voice.lang));
-  return mandarin.find(voice => /TW|Hant/i.test(voice.lang))
-    ?? mandarin.find(voice => /CN|Hans/i.test(voice.lang))
-    ?? mandarin[0]
-    ?? null;
+/** 聲音品質：2 高品質、1 增強、0 一般。iPad 的 voiceURI 會帶 premium／enhanced／compact。 */
+export function voiceQuality(voice) {
+  const id = `${voice?.voiceURI ?? ""} ${voice?.name ?? ""}`;
+  if (/premium|高品質|優質/i.test(id)) return 2;
+  if (/enhanced|增強|加強|natural|neural/i.test(id)) return 1;
+  return 0;
+}
+
+const regionRank = voice => /TW|Hant/i.test(voice.lang) ? 0 : /CN|Hans/i.test(voice.lang) ? 1 : 2;
+
+/** 可用的華語聲音：台灣優先，其次中國華語；同地區裡品質好的排前面。不用粵語。 */
+export function mandarinVoices(voices = []) {
+  return voices
+    .filter(voice => /^zh/i.test(voice.lang) && !/HK|yue|MO/i.test(voice.lang))
+    .map((voice, order) => ({ voice, order }))
+    .sort((a, b) => regionRank(a.voice) - regionRank(b.voice)
+      || voiceQuality(b.voice) - voiceQuality(a.voice) || a.order - b.order)
+    .map(item => item.voice);
+}
+
+/** 挑中文語音：家長選過的優先，否則挑最好的台灣華語聲音。找不到回傳 null。 */
+export function pickChineseVoice(voices = [], preferredURI = null) {
+  const list = mandarinVoices(voices);
+  return (preferredURI && list.find(voice => voice.voiceURI === preferredURI)) || list[0] || null;
+}
+
+const qualityNames = ["", "增強", "高品質"];
+
+/** 家長頁顯示的聲音名稱，例如「美佳（增強）」。 */
+export function voiceLabel(voice) {
+  const quality = qualityNames[voiceQuality(voice)];
+  const name = voice.name ?? "未命名";
+  return quality && !name.includes(quality) ? `${name}（${quality}）` : name;
 }
 
 /** 朗讀前去掉注音符號與聲調，避免合成語音亂念。 */
