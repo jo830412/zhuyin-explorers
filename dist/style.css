@@ -143,6 +143,9 @@ p { line-height: 1.7; }
 .audio-error { display: grid; gap: 8px; justify-items: center; background: #fbeee8; border: 1px solid #ecd3c6; border-radius: 17px; padding: 12px 16px; color: #6b3d2a; }
 .skip-row .button { min-height: 44px; font-size: .94rem; color: var(--muted); }
 .compare .button { min-width: 112px; }
+.transfer-label { font-weight: 700; }
+.transfer-text { width: 100%; font: .9rem/1.5 ui-monospace, Menlo, monospace; padding: 10px 12px; border: 1px solid #ded5e8; border-radius: 13px; background: #fff; color: var(--ink); resize: vertical; }
+.transfer-text:focus-visible { outline: 3px solid var(--purple); outline-offset: 2px; }
 .summary-lines { display: grid; gap: 10px; }
 .summary-line { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; border-bottom: 1px solid var(--line); padding-bottom: 9px; }
 .summary-line strong { color: var(--purple-dark); word-spacing: .18em; }

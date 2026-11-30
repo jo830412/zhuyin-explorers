@@ -45,6 +45,31 @@ export function createProgress() {
   return { entries: { ㄈ: {}, ㄊ: {} }, sessions: [], draft: null, lastSession: null };
 }
 
+const exportTag = "zhuyin-explorers-progress";
+
+/** 把學習紀錄打包成一段文字，方便換網址或換裝置時貼過去。 */
+export function exportProgress(progress, day = today()) {
+  return JSON.stringify({ app: exportTag, version: 1, exported: day, progress });
+}
+
+/** 讀回匯出的文字（也接受直接貼上的舊版紀錄）。格式不對時丟出可以給家長看的錯誤。 */
+export function parseProgress(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text ?? "").trim());
+  } catch {
+    throw new Error("看不懂這段文字，請確認整段紀錄都有貼上。");
+  }
+  const progress = data?.app === exportTag ? data.progress : data;
+  const entries = progress?.entries;
+  if (!entries || typeof entries !== "object" || Array.isArray(entries) || !Array.isArray(progress.sessions)) {
+    throw new Error("這段文字不是注音探險隊的學習紀錄。");
+  }
+  const unknown = Object.keys(entries).filter(symbol => !cardBySymbol[symbol]);
+  if (unknown.length) throw new Error("紀錄裡有看不懂的符號：" + unknown.join("、"));
+  return { ...progress, draft: progress.draft ?? null, lastSession: progress.lastSession ?? null };
+}
+
 export function markLearned(progress, symbol, day) {
   const entry = progress.entries[symbol] ??= {};
   entry.learned ??= day;

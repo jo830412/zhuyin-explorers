@@ -1,5 +1,5 @@
 
-const cacheName = "zhuyin-garden-v2";
+const cacheName = "zhuyin-garden-v3";
 const appRoot = new URL("./", self.location.href);
 const index = new URL("index.html", appRoot).href;
 const assets = [

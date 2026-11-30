@@ -1,7 +1,7 @@
 
 import {
   cards, cardBySymbol, createProgress, today, firstCards, makeReview, newCards,
-  markLearned, recordRecall, skillLevel, recordGame,
+  markLearned, recordRecall, skillLevel, recordGame, exportProgress, parseProgress,
 } from "./learning.js";
 import {
   practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion,
@@ -26,6 +26,7 @@ let practice = null;
 let filter = "all";
 let progressCard = null;
 let summary = null;
+let exportFallback = false;
 let sound;
 let noticeTimer;
 
@@ -57,6 +58,48 @@ function focusButton(action, value) {
   const buttons = app.querySelectorAll("[data-action='" + action + "']");
   const target = [...buttons].find(button => value === undefined || button.dataset.value === value);
   target?.focus({ preventScroll: true });
+}
+
+function escapeHtml(text) {
+  return text.replace(/[&<>"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]);
+}
+
+async function exportRecords() {
+  try {
+    await navigator.clipboard.writeText(exportProgress(progress));
+    exportFallback = false;
+    inform("已複製學習紀錄。到新的網址打開「家長進度」貼上就可以匯入。");
+  } catch {
+    exportFallback = true;
+    render();
+    const text = app.querySelector("#export-text");
+    text?.focus();
+    text?.select();
+  }
+}
+
+function importRecords() {
+  const text = app.querySelector("#import-text")?.value ?? "";
+  if (!text.trim()) {
+    inform("請先貼上要匯入的紀錄。");
+    return;
+  }
+  let imported;
+  try {
+    imported = parseProgress(text);
+  } catch (error) {
+    inform(error.message);
+    return;
+  }
+  const touched = Object.keys(imported.entries).length;
+  if (!window.confirm(`要匯入 ${touched} 個注音、${imported.sessions.length} 次週末練習的紀錄嗎？這台裝置目前的紀錄會被取代。`)) return;
+  progress = imported;
+  save();
+  practice = null;
+  progressCard = null;
+  exportFallback = false;
+  render();
+  inform("匯入完成。");
 }
 
 function icon(name) {
@@ -347,6 +390,16 @@ function progressView() {
       ${history ? `<ul class="history-list">${history}</ul>` : '<p class="panel-copy">完成第一次週末練習後，這裡就會顯示紀錄。</p>'}
       <p class="panel-copy">${storageError ? "這個瀏覽器目前無法儲存練習進度。" : "練習進度留在這台裝置的瀏覽器內。"}</p>
     </section>
+    <section class="panel" aria-labelledby="transfer-title">
+      <h2 id="transfer-title">搬移學習紀錄</h2>
+      <p class="panel-copy">換網址或換裝置時用。先在原本的地方按「複製學習紀錄」，再到新的地方貼上並按「匯入」。紀錄不會上傳到網路。</p>
+      <div class="actions">${button("export", "複製學習紀錄", "soft")}</div>
+      ${exportFallback ? `<label class="transfer-label" for="export-text">無法自動複製，請長按下面的文字全選後複製：</label>
+        <textarea id="export-text" class="transfer-text" readonly rows="4">${escapeHtml(exportProgress(progress))}</textarea>` : ""}
+      <label class="transfer-label" for="import-text">貼上要匯入的紀錄</label>
+      <textarea id="import-text" class="transfer-text" rows="4" placeholder="在這裡長按，選「貼上」"></textarea>
+      <div class="actions">${button("import", "匯入", "outline")}</div>
+    </section>
     <p class="sound-credit">錄音：2017 © 教育部，<a href="https://language.moe.gov.tw/001/Upload/files/SITE_CONTENT/M0001/deploy/index.html" target="_blank" rel="noopener">國語注音符號手冊-開放部件</a>。採 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh_TW" target="_blank" rel="noopener">創用 CC 姓名標示 4.0 國際版</a>授權，音檔原樣使用。看圖找注音的圖片為本站原創繪製。</p>
   </section>`;
 }
@@ -549,6 +602,8 @@ const actions = {
   finish,
   guess,
   "show-answer": showAnswer,
+  export: exportRecords,
+  import: importRecords,
   filter: value => {
     filter = value;
     progressCard = null;

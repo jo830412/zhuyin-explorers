@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cards, createProgress, makeReview, newCards, markLearned, recordRecall, skillLevel, makeGame, recordGame } from "../dist/learning.js";
+import { cards, createProgress, makeReview, newCards, markLearned, recordRecall, skillLevel, makeGame, recordGame, exportProgress, parseProgress } from "../dist/learning.js";
 
 test("starts with prior practice first and the requested first four new sounds", () => {
   const progress = createProgress();
@@ -40,4 +40,28 @@ test("a one-question game always includes the chosen sound exactly once", () => 
   assert.equal(new Set(first.options).size, first.options.length);
   assert.ok(first.options.includes(first.symbol));
   assert.notEqual(first.symbol, next.symbol);
+});
+
+test("progress survives a copy-and-paste move to another address", () => {
+  const progress = createProgress();
+  markLearned(progress, "ㄋ", "2026-11-23");
+  recordRecall(progress, "ㄋ", "independent", "2026-11-23");
+  recordRecall(progress, "ㄋ", "independent", "2026-11-30");
+  recordGame(progress, "ㄋ", "first", "2026-11-25");
+  progress.sessions.push({ date: "2026-11-23", reviews: [], learned: ["ㄋ"] });
+  progress.draft = { phase: "review", reviewQueue: ["ㄋ", "ㄈ"], reviews: [], learnQueue: [], learned: [], hintVisible: true };
+  const moved = parseProgress(exportProgress(progress, "2026-11-30"));
+  assert.deepEqual(moved, progress);
+  assert.equal(skillLevel(moved.entries["ㄋ"]), "已熟練");
+  assert.deepEqual(parseProgress(JSON.stringify(progress)), progress, "舊版直接存的格式也能讀");
+});
+
+test("pasting something else does not replace the records", () => {
+  assert.throws(() => parseProgress(""), /看不懂/);
+  assert.throws(() => parseProgress("hello"), /看不懂/);
+  assert.throws(() => parseProgress('{"entries":[],"sessions":[]}'), /不是注音探險隊/);
+  assert.throws(() => parseProgress('{"entries":{"A":{}},"sessions":[]}'), /看不懂的符號/);
+  const minimal = parseProgress('{"entries":{"ㄈ":{}},"sessions":[]}');
+  assert.equal(minimal.draft, null);
+  assert.equal(minimal.lastSession, null);
 });
