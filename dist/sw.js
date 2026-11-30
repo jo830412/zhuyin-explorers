@@ -1,0 +1,56 @@
+
+const cacheName = "zhuyin-garden-v1";
+const appRoot = new URL("./", self.location.href);
+const index = new URL("index.html", appRoot).href;
+const assets = [
+  "index.html", "style.css", "app.js", "learning.js", "app.webmanifest", "assets/fox.webp",
+  "assets/icon-180.png", "assets/icon-192.png", "assets/icon-512.png",
+  ...Array.from({ length: 37 }, (_, i) => "assets/audio/" + (0x3105 + i).toString(16) + ".wav"),
+];
+self.addEventListener("install", event => {
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
+});
+self.addEventListener("activate", event => {
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys
+    .filter(key => key.startsWith("zhuyin-garden-") && key !== cacheName)
+    .map(key => caches.delete(key)))).then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", event => {
+  const request = event.request;
+  if (request.method !== "GET") return;
+  const url = new URL(request.url);
+  if (!url.href.startsWith(appRoot.href)) return;
+  if (request.mode === "navigate") {
+    event.respondWith(fetch(request).catch(async error => {
+      const fallback = await caches.open(cacheName).then(cache => cache.match(index));
+      if (!fallback) throw error;
+      return fallback;
+    }));
+    return;
+  }
+  if (!assets.includes(url.href.slice(appRoot.href.length))) return;
+  event.respondWith((async () => {
+    const cached = await caches.open(cacheName).then(cache => cache.match(request, { ignoreVary: true }));
+    const range = request.headers.get("range");
+    if (!cached) return fetch(request);
+    if (!range) return cached;
+    // Safari can request a byte range when a local audio clip is played.
+    const match = /^bytes=(\d+)-(\d*)$/i.exec(range);
+    if (!match) return fetch(request);
+    const buffer = await cached.arrayBuffer();
+    const start = Number(match[1]);
+    const end = match[2] ? Math.min(Number(match[2]), buffer.byteLength - 1) : buffer.byteLength - 1;
+    if (start >= buffer.byteLength || start > end) {
+      return new Response(null, { status: 416, headers: { "Content-Range": "bytes */" + buffer.byteLength } });
+    }
+    return new Response(buffer.slice(start, end + 1), {
+      status: 206,
+      headers: {
+        "Accept-Ranges": "bytes", "Content-Type": cached.headers.get("Content-Type") || "audio/wav",
+        "Content-Range": "bytes " + start + "-" + end + "/" + buffer.byteLength,
+        "Content-Length": String(end - start + 1),
+      },
+    });
+  })());
+});
+

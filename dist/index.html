@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fbf9f4">
+  <meta name="description" content="練習注音、玩聽音小遊戲，記下孩子每週的進步。">
+  <link rel="manifest" href="./app.webmanifest">
+  <link rel="icon" type="image/png" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icon-180.png">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+  <title>注音探險隊</title>
+</head>
+<body>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <button class="brand" data-action="home" type="button" aria-label="注音探險隊首頁">
+        <span class="brand-mark" aria-hidden="true">ㄅ</span><span>注音探險隊</span>
+      </button>
+      <button class="button button-outline top-progress" data-action="progress" type="button">
+        <span class="icon icon-grid" aria-hidden="true"></span>家長進度
+      </button>
+    </div>
+  </header>
+  <main id="app" class="shell" tabindex="-1"></main>
+  <p id="notice" class="notice" role="status" hidden></p>
+  <noscript>請開啟瀏覽器的 JavaScript 後再進入注音探險隊。</noscript>
+</body>
+</html>
