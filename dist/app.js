@@ -1,10 +1,11 @@
 
 import {
   cards, cardBySymbol, createProgress, today, firstCards, makeReview, newCards,
-  markLearned, recordRecall, skillLevel, recordGame, exportProgress, parseProgress,
+  markLearned, recordRecall, skillLevel, exportProgress, parseProgress,
+  recordPractice, starsOn, dailyGoal, practiceSummary, recommendNewCount, stickerDays,
 } from "./learning.js";
 import {
-  practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion,
+  practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, practiceFocus,
 } from "./practice.js";
 
 const app = document.querySelector("#app");
@@ -121,6 +122,44 @@ function cardHint(card) {
   </div>`;
 }
 
+function shortDate(day) {
+  const [, month, date] = day.split("-").map(Number);
+  return `${month}/${date}`;
+}
+
+function starMeter(count) {
+  return Array.from({ length: dailyGoal }, (_, i) =>
+    `<span class="star ${i < count ? "on" : ""}" aria-hidden="true">★</span>`).join("");
+}
+
+function starStrip() {
+  const day = today();
+  const count = starsOn(progress, day);
+  const message = count >= dailyGoal ? "今天的狐狸貼紙拿到了！"
+    : count ? `再找到 ${dailyGoal - count} 個注音，就能拿到今天的貼紙。`
+      : `練習最後的小遊戲找到注音就有星星，集滿 ${dailyGoal} 顆換一張貼紙。`;
+  const collected = stickerDays(progress);
+  const shown = collected.slice(-7);
+  const slots = shown.map(date =>
+    `<li class="day sticker ${date === day ? "today" : ""}" aria-label="${shortDate(date)} 的貼紙">
+      <span class="day-mark" aria-hidden="true">🦊</span><small aria-hidden="true">${shortDate(date)}</small></li>`);
+  if (count < dailyGoal) {
+    slots.push(`<li class="day today ${count ? "some" : ""}" aria-label="今天的貼紙還差 ${dailyGoal - count} 顆星">
+      <span class="day-mark" aria-hidden="true">${count ? "★" : ""}</span><small aria-hidden="true">今天</small></li>`);
+  }
+  return `<section class="star-strip" aria-labelledby="star-title">
+    <div class="star-today">
+      <h2 id="star-title">今天的星星 <span class="sr-only">${count} / ${dailyGoal}</span></h2>
+      <p class="stars" aria-hidden="true">${starMeter(count)}</p>
+      <p class="panel-copy">${message}</p>
+    </div>
+    <div class="sticker-book">
+      <p class="sticker-count">貼紙收集冊：<strong>${collected.length}</strong> 張</p>
+      <ol class="week" aria-label="最近的狐狸貼紙">${slots.join("")}</ol>
+    </div>
+  </section>`;
+}
+
 function homeView() {
   const upcoming = progress.draft?.learnQueue?.length
     ? progress.draft.learnQueue
@@ -153,6 +192,7 @@ function homeView() {
         <span class="tile-copy"><strong>家長進度</strong><span>看看哪些會自己念，哪些要再練。</span></span>
       </button>
     </div>
+    ${starStrip()}
     <section class="symbol-strip" aria-labelledby="symbol-strip-title">
       <div><h2 id="symbol-strip-title">這週的注音</h2><p>點字卡聽發音</p></div>
       <div class="symbols">${chips}</div>
@@ -160,10 +200,10 @@ function homeView() {
   </div>`;
 }
 
-function activityHeader(title, stage, backLabel = "回首頁") {
+function activityHeader(title, stage, backLabel = "回首頁", backAction = "home") {
   return `<div class="activity-head">
     <div>${stage ? `<p class="stage">${stage}</p>` : ""}<h1 tabindex="-1">${title}</h1></div>
-    ${button("home", backLabel)}
+    ${button(backAction, backLabel)}
   </div>`;
 }
 
@@ -198,19 +238,25 @@ function readyView() {
   const draft = progress.draft;
   const available = newCards(progress, 4).length;
   const independent = draft.reviews.filter(result => result.outcome === "independent").length;
-  const recommended = Math.min(available, draft.reviews.length - independent >= 2 ? 2 : 4);
+  const recommended = recommendNewCount(progress, draft.reviews, today());
   const count = draft.count ?? recommended;
   const buttons = [1, 2, 3, 4].filter(n => n <= available).map(n =>
     `<button type="button" class="button button-outline choice" data-action="count" data-value="${n}" aria-pressed="${n === count}">${n} 個</button>`
   ).join("");
+  const advice = recommended
+    ? `建議 ${recommended} 個。也可以先休息，下次再學新音。`
+    : `${progress.lastSession.learned.join("、")} 才剛學過，建議今天只複習，讓他把這幾個音念熟。想學的話也可以選個數。`;
+  const learnFirst = Boolean(recommended || draft.count);
   return `<section class="activity">
     ${activityHeader("舊字卡複習完了", "週末練習", "稍後繼續")}
     <div class="panel">
       <p class="question-text">自己念出了 ${independent} / ${draft.reviews.length} 個注音</p>
       ${available ? `<h2>今天想認識幾個新注音？</h2>
-        <p class="panel-copy">建議 ${recommended} 個。也可以先休息，下次再學新音。</p>
+        <p class="panel-copy">${advice}</p>
         <div class="choices" aria-label="今天學幾個新注音">${buttons}</div>
-        <div class="actions">${button("learn", "開始學新注音", "primary")}${button("finish", "今天只複習")}</div>`
+        <div class="actions">${learnFirst
+          ? button("learn", "開始學新注音", "primary") + button("finish", "今天只複習")
+          : button("finish", "今天只複習", "primary") + button("learn", "還是要學新注音", "outline", "", true)}</div>`
        : button("finish", "完成今日練習", "primary")}
     </div>
   </section>`;
@@ -244,7 +290,11 @@ function summaryView() {
       <div class="summary-lines">
         ${rows.join("")}
         <div class="summary-line"><span>新練過的音</span><strong>${summary.learned.join("　") || "—"}</strong></div>
+        <div class="summary-line"><span>小遊戲自己找到</span><strong>${summary.games?.join("　") || "—"}</strong></div>
       </div>
+      <p class="panel-copy">${starsOn(progress, summary.date) >= dailyGoal
+        ? `今天集滿 ${dailyGoal} 顆星，貼紙收集冊多了一張狐狸貼紙 🦊`
+        : `今天有 ${starsOn(progress, summary.date)} 顆星。還想玩可以回首頁「玩一題」，集滿 ${dailyGoal} 顆就有貼紙。`}</p>
       <div class="actions">${button("progress", "查看家長進度", "primary")}</div>
     </div>
   </section>`;
@@ -273,7 +323,7 @@ function chooseView() {
   return `<section class="activity">
     ${activityHeader("選一個玩法", "玩一題")}
     <div class="mode-list">${tiles}</div>
-    <p class="panel-copy">每次玩一題就可以離開。只有「聽聲音找卡」會記在家長進度的遊戲次數，週末口頭認讀另外記錄。</p>
+    <p class="panel-copy">玩一題就可以結束。每一題都會記在家長進度的「小遊戲」，但不會算進「能自己念」；口頭認讀只看你在週末練習的記錄。</p>
   </section>`;
 }
 
@@ -304,15 +354,34 @@ function questionResult(question) {
   const compare = question.kind === "contrast"
     ? `<div class="actions compare" aria-label="比一比兩個音">${question.prompt.pair.map(symbol => listenButton(symbol, "聽 " + symbol)).join("")}</div>`
     : "";
-  return `<div class="cue"><p class="cue-word">${word}</p><p class="reading">${card.reading}</p></div>${compare}`;
+  const sayIt = `<div class="say-it">
+      <p class="say-it-title">換你大聲念：<span class="say-symbol">${card.symbol}</span></p>
+      <p class="panel-copy">念完再聽示範，比比看像不像。</p>
+      ${listenButton(card.symbol, "聽示範比比看")}
+    </div>`;
+  return `${sayIt}<div class="cue"><p class="cue-word">${word}</p><p class="reading">${card.reading}</p></div>${compare}`;
+}
+
+const praises = ["找到了！", "答對了！", "好厲害！", "你聽得好仔細！"];
+
+function resultCaption(state, earned) {
+  const target = state.question.target;
+  if (state.outcome === "shown") return "答案是 " + target + "，下次再找找看。";
+  const praise = state.outcome === "hint" ? "再想一次就找到了！" : praises[starsOn(progress, today()) % praises.length];
+  if (!earned) return praise + "就是 " + target;
+  const count = starsOn(progress, today());
+  if (count === dailyGoal) return `${praise}就是 ${target}。集滿 ${dailyGoal} 顆星，拿到今天的狐狸貼紙 🦊`;
+  return `${praise}就是 ${target}。得到一顆星 ★`;
 }
 
 function questionView() {
-  const { kind, state, cueVisible, audioError } = practice;
+  const { kind, state, cueVisible, audioError, earned, round } = practice;
   const question = state.question;
+  const todayStars = starsOn(progress, today());
+  const stars = `今天的星星 <span class="mini-stars" aria-label="${todayStars} / ${dailyGoal} 顆">${starMeter(todayStars)}</span>`;
   const done = state.outcome !== null;
   const caption = done
-    ? (state.outcome === "shown" ? "答案是 " + question.target : "找到了！就是 " + question.target)
+    ? resultCaption(state, earned)
     : state.misses.length ? (kind === "picture" ? "再想一想，或一起找找看。" : "再聽一次，或一起找找看。") : "";
   const options = question.choices.map(symbol => {
     const missed = state.misses.includes(symbol);
@@ -324,8 +393,11 @@ function questionView() {
       <div class="actions">${cueVisible ? "" : button("cue", "一起找找看", "soft")}${button("show-answer", "看看答案")}</div>`
     : "";
   return `<section class="activity">
-    ${activityHeader(practiceModes[kind].title, "玩一題")}
-    <div class="panel exercise-panel">
+    ${round
+      ? activityHeader(practiceModes[kind].title, `週末練習 · 小遊戲 ${round.index + 1} / ${roundSize} · ${stars}`, "直接看成果", "round-end")
+      : activityHeader(practiceModes[kind].title, `玩一題 · ${stars}`)}
+    ${round ? stepBar(round.index + 1, roundSize) : ""}
+    <div class="panel exercise-panel ${done && earned ? "celebrate" : ""}">
       ${questionPrompt(question)}
       ${audioError ? `<div class="audio-error" role="alert">
         <p>聲音沒有播出來，可以請大人念一次。</p>
@@ -334,9 +406,36 @@ function questionView() {
       <div class="game-options" style="--option-count: ${question.choices.length}">${options}</div>
       <p class="game-message" role="status">${caption}</p>
       ${helpers}
-      ${done ? questionResult(question) + `<div class="actions">${button("next-question", "再玩一題", "primary")}${button("choose", "換玩法")}${button("home", "完成")}</div>`
+      ${done ? questionResult(question) + `<div class="actions">${round
+          ? (round.index + 1 < roundSize ? button("round-next", "下一題", "primary") : button("round-end", "看今天的成果", "primary"))
+          : button("next-question", "再玩一題", "primary") + button("choose", "換玩法") + button("home", "完成")}</div>`
         : `<div class="actions skip-row">${button("skip", "跳過這題", "outline")}</div>`}
     </div>
+  </section>`;
+}
+
+const kindNames = { listen: "聽音", picture: "看圖", contrast: "比一比" };
+
+function gameLine(entry) {
+  const summary = practiceSummary(entry);
+  if (!summary.total) return "還沒玩過";
+  const parts = Object.entries(summary.kinds).map(([kind, stat]) =>
+    `${kindNames[kind] ?? kind} ${stat.count} 題（一次就對 ${stat.first}）`);
+  if (summary.legacy) parts.push(`先前的聽音 ${summary.legacy} 次`);
+  return parts.join("、");
+}
+
+function gamesPanel() {
+  const day = today();
+  const played = Object.keys(progress.stars ?? {}).sort();
+  const last = played.at(-1);
+  const focus = practiceFocus(progress, day);
+  return `<section class="panel" aria-labelledby="games-title">
+    <h2 id="games-title">小遊戲</h2>
+    <p>${last ? `最近一次（${shortDate(last)}）自己找到 <strong>${starsOn(progress, last)}</strong> 個注音。` : "還沒有小遊戲紀錄。"}
+      已收集 <strong>${stickerDays(progress).length}</strong> 張狐狸貼紙。</p>
+    <p>${focus.length ? `小遊戲會多出這幾個音：<strong class="focus-symbols">${focus.join("　")}</strong>` : "目前沒有特別需要多練的音。"}</p>
+    <p class="panel-copy">剛學的、遊戲裡最近答錯的，以及口頭需要提示的音會多出現。遊戲選對只代表認得，不會算進「能自己念」。</p>
   </section>`;
 }
 
@@ -382,9 +481,12 @@ function progressView() {
         <h3 tabindex="-1">${detail.symbol} 的字卡</h3>
         <p>${detail.word}　<span class="reading">${detail.reading}</span></p>
         ${detail.tip ? `<p class="panel-copy">${detail.tip}</p>` : ""}
+        <p><strong>口頭認讀：</strong>${skillLevel(progress.entries[detail.symbol])}</p>
+        <p><strong>小遊戲：</strong>${gameLine(progress.entries[detail.symbol])}</p>
         <div class="actions">${listenButton(detail.symbol)}</div>
       </div>` : ""}
     </section>
+    ${gamesPanel()}
     <section class="panel">
       <h2>近期週末練習</h2>
       ${history ? `<ul class="history-list">${history}</ul>` : '<p class="panel-copy">完成第一次週末練習後，這裡就會顯示紀錄。</p>'}
@@ -434,8 +536,9 @@ function grade(outcome) {
 
 function beginLearning() {
   const draft = progress.draft;
-  const needHelp = draft.reviews.filter(result => result.outcome !== "independent").length;
-  draft.learnQueue = newCards(progress, draft.count ?? (needHelp >= 2 ? 2 : 4));
+  const count = draft.count ?? recommendNewCount(progress, draft.reviews, today());
+  if (!count) return;
+  draft.learnQueue = newCards(progress, count);
   if (!draft.learnQueue.length) return finish();
   draft.phase = "learn";
   save();
@@ -454,11 +557,33 @@ function learned() {
 
 function finish() {
   const { reviews, learned } = progress.draft;
-  summary = { date: today(), reviews, learned };
+  summary = { date: today(), reviews, learned, games: [] };
   progress.sessions.push(summary);
   if (learned.length || !progress.lastSession) progress.lastSession = summary;
   progress.draft = null;
   save();
+  roundQuestion(0);
+}
+
+// 週末練習最後的小遊戲：剛學和需要多練的音再找一次、念一次。
+const roundSize = 3;
+const roundKinds = ["listen", "picture", "contrast"];
+
+function roundQuestion(index, previousTarget = practice?.round ? practice.state.question.target : undefined) {
+  if (index >= roundSize) return open("summary");
+  for (let i = 0; i < roundKinds.length; i++) {
+    const kind = roundKinds[(index + i) % roundKinds.length];
+    const question = makeQuestion(progress, { kind, day: today(), previousTarget });
+    if (question) {
+      practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false, round: { index } };
+      return open("play");
+    }
+  }
+  open("summary");
+}
+
+function endRound() {
+  practice = null;
   open("summary");
 }
 
@@ -471,17 +596,40 @@ function startPractice(kind, followUp) {
     open("choose");
     return;
   }
-  practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null };
+  practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
   open("play");
 }
 
-// 只在題目剛完成時呼叫一次。本階段只有聽音沿用既有遊戲紀錄，看圖與雙音只顯示當題回饋。
+let chimeContext;
+// 答對時的短提示音，用 Web Audio 合成，不需要額外音檔。
+function playChime() {
+  try {
+    chimeContext ??= new (window.AudioContext || window.webkitAudioContext)();
+    const start = chimeContext.currentTime + 0.02;
+    [659.25, 880].forEach((frequency, i) => {
+      const tone = chimeContext.createOscillator();
+      const gain = chimeContext.createGain();
+      tone.type = "sine";
+      tone.frequency.value = frequency;
+      gain.gain.setValueAtTime(0.0001, start + i * 0.12);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + i * 0.12 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + i * 0.12 + 0.35);
+      tone.connect(gain).connect(chimeContext.destination);
+      tone.start(start + i * 0.12);
+      tone.stop(start + i * 0.12 + 0.4);
+    });
+  } catch {
+    // 沒有 Web Audio 時安靜略過。
+  }
+}
+
+// 只在題目剛完成時呼叫一次。各題型分開記錄，不會算進口頭認讀。
 function completePractice() {
   const { kind, state } = practice;
-  if (kind === "listen") {
-    recordGame(progress, state.question.target, state.outcome, today());
-    save();
-  }
+  practice.earned = recordPractice(progress, { kind, target: state.question.target, outcome: state.outcome, day: today() });
+  if (practice.round && practice.earned && summary?.games) summary.games.push(state.question.target);
+  save();
+  if (practice.earned) playChime();
   // 雙音答錯過的那一對，下一題優先再出。
   practice.retry = kind === "contrast" && state.outcome !== "first" ? state.question.prompt.pair : null;
   render();
@@ -511,6 +659,10 @@ function showAnswer() {
 function skipQuestion() {
   const after = finishQuestion(practice.state, "skipped");
   if (after === practice.state) return;
+  if (practice.round) {
+    roundQuestion(practice.round.index + 1);
+    return;
+  }
   practice = null;
   inform("沒關係，換一個玩法或下次再玩。");
   open("choose");
@@ -574,7 +726,11 @@ const actions = {
   choose: () => open("choose"),
   mode: kind => startPractice(kind, false),
   "next-question": () => startPractice(practice.kind, true),
-  "swap-question": () => startPractice(practice.kind, true),
+  "swap-question": () => practice.round
+    ? roundQuestion(practice.round.index)
+    : startPractice(practice.kind, true),
+  "round-next": () => roundQuestion(practice.round.index + 1),
+  "round-end": endRound,
   "retry-audio": retryAudio,
   skip: skipQuestion,
   cue: () => {

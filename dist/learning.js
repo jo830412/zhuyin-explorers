@@ -81,6 +81,47 @@ export function recordRecall(progress, symbol, outcome, day) {
   recall.push({ outcome, day });
 }
 
+export const dailyGoal = 3;
+const practiceOutcomes = ["first", "hint", "shown"];
+
+/**
+ * 記一題小遊戲。各題型分開存在 entries[symbol].practice[kind]，不影響口頭認讀的熟練度。
+ * 自己找到答案（first、hint）會得到一顆今日星星，回傳是否得到星星。跳過不記。
+ */
+export function recordPractice(progress, { kind, target, outcome, day }) {
+  const entry = progress.entries[target];
+  if (!entry || !practiceOutcomes.includes(outcome)) return false;
+  const stat = (entry.practice ??= {})[kind] ??= { count: 0, first: 0, hint: 0, shown: 0 };
+  stat.count += 1;
+  stat[outcome] += 1;
+  stat.lastDay = day;
+  stat.lastOutcome = outcome;
+  if (outcome === "shown") return false;
+  const stars = progress.stars ??= {};
+  stars[day] = (stars[day] ?? 0) + 1;
+  for (const old of Object.keys(stars).sort().slice(0, -400)) delete stars[old];
+  return true;
+}
+
+export function starsOn(progress, day) {
+  return progress.stars?.[day] ?? 0;
+}
+
+/** 拿到狐狸貼紙（當天集滿星星）的日期，由舊到新。 */
+export function stickerDays(progress) {
+  return Object.keys(progress.stars ?? {}).filter(day => progress.stars[day] >= dailyGoal).sort();
+}
+
+/** 同一個符號的遊戲次數：新的各題型紀錄，加上舊版只存總數的聽音次數。 */
+export function practiceSummary(entry) {
+  const kinds = Object.fromEntries(Object.entries(entry?.practice ?? {}).map(([kind, stat]) => [kind, { ...stat }]));
+  const legacy = entry?.game?.count ?? 0;
+  const counted = Object.values(kinds).reduce((sum, stat) => sum + stat.count, 0);
+  const solo = Object.values(kinds).reduce((sum, stat) => sum + stat.first, 0);
+  return { kinds, legacy, total: counted + legacy, solo };
+}
+
+/** 舊版的遊戲紀錄。新版改用 recordPractice，保留這個函式讓舊資料與測試照常運作。 */
 export function recordGame(progress, symbol, outcome, day) {
   const entry = progress.entries[symbol] ??= {};
   entry.game = { outcome, day, count: (entry.game?.count ?? 0) + 1 };
@@ -116,6 +157,18 @@ export function reviewPriority(entry, day) {
 
 export function newCards(progress, count) {
   return learningOrder.filter(symbol => !progress.entries[symbol]).slice(0, count);
+}
+
+/**
+ * 這次建議學幾個新音。昨天或今天稍早才學過新音（同一個假期連續練習）時建議 0 個，先把剛學的念熟；
+ * 否則照原本規則：兩個以上舊音需要提示或示範時 2 個，其他 4 個，不超過剩下的數量。
+ */
+export function recommendNewCount(progress, reviews, day) {
+  const available = newCards(progress, 4).length;
+  const last = progress.lastSession;
+  if (last?.learned?.length && (Date.parse(day) - Date.parse(last.date)) / 86400000 <= 1) return 0;
+  const needHelp = reviews.filter(result => result.outcome !== "independent").length;
+  return Math.min(available, needHelp >= 2 ? 2 : 4);
 }
 
 export function makeReview(progress, day) {

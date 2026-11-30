@@ -1,4 +1,4 @@
-import { cardBySymbol, reviewPriority } from "./learning.js";
+import { cardBySymbol, skillLevel } from "./learning.js";
 import { pictureItems, contrastPairs } from "./practice-content.js";
 
 export const practiceModes = {
@@ -31,6 +31,45 @@ function avoid(items, previous) {
   return rest.length ? rest : items;
 }
 
+/**
+ * 小遊戲出題時，一個音被抽到的相對機會。
+ * 這週新學的、遊戲裡最近答錯的、週末需要提示的音多出幾次；已熟練又最近都答對的少出一些。
+ * 遊戲結果只影響遊戲出題，口頭狀態仍由家長評分決定。
+ */
+export function focusWeight(progress, symbol, day) {
+  const entry = progress.entries[symbol] ?? {};
+  const stats = Object.values(entry.practice ?? {});
+  const recentMiss = stats.some(stat => stat.lastOutcome === "hint" || stat.lastOutcome === "shown");
+  let weight = 1;
+  if (progress.lastSession?.learned?.includes(symbol)) weight += 3;
+  if (recentMiss) weight += 3;
+  if (["提示後答對", "需要示範"].includes(skillLevel(entry))) weight += 2;
+  if (!stats.length && !entry.game) weight += 1;
+  if (stats.some(stat => stat.lastDay === day && stat.lastOutcome === "first")) weight /= 2;
+  if (skillLevel(entry) === "已熟練" && !recentMiss) weight /= 2;
+  return weight;
+}
+
+/** 給家長看的「小遊戲會多練」清單：權重明顯高於一般的音。 */
+export function practiceFocus(progress, day, limit = 4) {
+  return learnedSymbols(progress)
+    .map(symbol => ({ symbol, weight: focusWeight(progress, symbol, day) }))
+    .filter(item => item.weight >= 3)
+    .sort((a, b) => b.weight - a.weight)
+    .slice(0, limit)
+    .map(item => item.symbol);
+}
+
+function weightedPick(items, weightOf, random) {
+  const weights = items.map(weightOf);
+  let roll = random() * weights.reduce((sum, weight) => sum + weight, 0);
+  for (let i = 0; i < items.length; i++) {
+    roll -= weights[i];
+    if (roll < 0) return items[i];
+  }
+  return items.at(-1);
+}
+
 function withDistractors(target, learned, random) {
   const others = shuffleWith(learned.filter(symbol => symbol !== target), random).slice(0, 2);
   return shuffleWith([target, ...others], random);
@@ -39,9 +78,7 @@ function withDistractors(target, learned, random) {
 function listenQuestion(progress, { day, previousTarget, random }) {
   const learned = learnedSymbols(progress);
   if (learned.length < 2) return null;
-  const candidates = shuffleWith(avoid(learned, previousTarget), random);
-  candidates.sort((a, b) => reviewPriority(progress.entries[b], day) - reviewPriority(progress.entries[a], day));
-  const target = candidates[0];
+  const target = weightedPick(avoid(learned, previousTarget), symbol => focusWeight(progress, symbol, day), random);
   const card = cardBySymbol[target];
   return {
     kind: "listen", target, choices: withDistractors(target, learned, random),
@@ -49,12 +86,13 @@ function listenQuestion(progress, { day, previousTarget, random }) {
   };
 }
 
-function pictureQuestion(progress, { previousTarget, random }) {
+function pictureQuestion(progress, { day, previousTarget, random }) {
   const learned = learnedSymbols(progress);
   if (learned.length < 2) return null;
   const items = pictureItems.filter(item => learned.includes(item.symbol));
   if (!items.length) return null;
-  const target = pick(avoid([...new Set(items.map(item => item.symbol))], previousTarget), random);
+  const targets = avoid([...new Set(items.map(item => item.symbol))], previousTarget);
+  const target = weightedPick(targets, symbol => focusWeight(progress, symbol, day), random);
   const item = pick(items.filter(candidate => candidate.symbol === target), random);
   return {
     kind: "picture", target, choices: withDistractors(target, learned, random),
@@ -72,13 +110,13 @@ function samePair(a, b) {
   return Array.isArray(b) && a.length === b.length && a.every(symbol => b.includes(symbol));
 }
 
-function contrastQuestion(progress, { previousTarget, retry, random }) {
+function contrastQuestion(progress, { day, previousTarget, retry, random }) {
   const learned = learnedSymbols(progress);
   const ready = contrastPairs.filter(pair => pair.every(symbol => learned.includes(symbol)));
   if (!ready.length) return null;
   const again = ready.find(pair => samePair(pair, retry));
   const pairs = again ? [again] : ready;
-  const target = pick(avoid(pairs.flat(), previousTarget), random);
+  const target = weightedPick(avoid(pairs.flat(), previousTarget), symbol => focusWeight(progress, symbol, day), random);
   const pair = pairs.find(candidate => candidate.includes(target));
   const card = cardBySymbol[target];
   return {
