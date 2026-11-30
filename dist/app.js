@@ -350,7 +350,9 @@ function questionCue(question) {
 
 function questionResult(question) {
   const card = cardBySymbol[question.target];
-  const word = question.kind === "picture" ? `${question.prompt.word}的${question.prompt.focus}` : card.word;
+  const picture = question.kind === "picture";
+  const word = picture ? `${question.prompt.word}的${question.prompt.focus}` : card.word;
+  const reading = picture ? question.prompt.reading : card.reading;
   const compare = question.kind === "contrast"
     ? `<div class="actions compare" aria-label="比一比兩個音">${question.prompt.pair.map(symbol => listenButton(symbol, "聽 " + symbol)).join("")}</div>`
     : "";
@@ -359,7 +361,7 @@ function questionResult(question) {
       <p class="panel-copy">念完再聽示範，比比看像不像。</p>
       ${listenButton(card.symbol, "聽示範比比看")}
     </div>`;
-  return `${sayIt}<div class="cue"><p class="cue-word">${word}</p><p class="reading">${card.reading}</p></div>${compare}`;
+  return `${sayIt}<div class="cue"><p class="cue-word">${word}</p><p class="reading">${reading}</p></div>${compare}`;
 }
 
 const praises = ["找到了！", "答對了！", "好厲害！", "你聽得好仔細！"];

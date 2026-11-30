@@ -1,4 +1,4 @@
-看圖找注音圖片（kite.svg、rabbit.svg、milk.svg、dinosaur.svg、dog.svg、tadpole.svg）
+看圖找注音圖片（kite.svg、rabbit.svg、milk.svg、dinosaur.svg、dog.svg、tadpole.svg、zebra.svg、grapes.svg、cat.svg、elephant.svg）
 
 來源：注音探險隊專案原創繪製（2026-11-30），未使用第三方圖庫或素材。
 授權：供本專案家庭學習使用，可自由修改。

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync } from "node:fs";
-import { cardBySymbol, createProgress, markLearned, recordGame, skillLevel } from "../dist/learning.js";
+import { cardBySymbol, createProgress, markLearned, recordGame, skillLevel, newCards } from "../dist/learning.js";
 import {
   makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion,
 } from "../dist/practice.js";
@@ -51,7 +51,7 @@ test("with two valid targets the next question avoids the previous target", () =
 
 test("with a single valid target the same question may repeat", () => {
   const p = createProgress();
-  p.entries = { ㄈ: {}, ㄅ: {} }; // 只有 ㄈ 有圖
+  p.entries = { ㄈ: {}, ㄐ: {} }; // 只有 ㄈ 有圖
   const first = makeQuestion(p, { kind: "picture", day, random: () => 0 });
   assert.equal(first.target, "ㄈ");
   const next = makeQuestion(p, { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.7 });
@@ -112,7 +112,7 @@ test("picture questions name the word without revealing the answer symbol", () =
 
 test("picture content matches the cards and ships with the offline cache", () => {
   const sw = readFileSync(new URL("sw.js", dist), "utf8");
-  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ"]);
+  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄅ", "ㄆ", "ㄇ", "ㄉ"]);
   for (const item of pictureItems) {
     assert.ok(cardBySymbol[item.symbol]);
     assert.ok(item.word.includes(item.focus));
@@ -167,4 +167,34 @@ test("availability explains what to learn before a mode opens", () => {
   assert.equal(practiceAvailability(fresh, "picture").ready, true);
   assert.deepEqual(practiceAvailability(fresh, "contrast"), { ready: false, needs: ["ㄋ", "ㄌ"], pair: ["ㄋ", "ㄌ"] });
   assert.equal(makeQuestion(fresh, { kind: "unknown", day }), null);
+});
+
+test("the next batch ㄅㄆㄇㄉ has tips, pictures with their own reading, and contrast pairs", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ", "ㄍ", "ㄎ"]);
+  const nextBatch = newCards(p, 4);
+  assert.deepEqual(nextBatch, ["ㄅ", "ㄆ", "ㄇ", "ㄉ"]);
+  for (const symbol of ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", ...nextBatch]) {
+    assert.ok(cardBySymbol[symbol].tip, symbol + " 有發音提示");
+    const item = pictureItems.find(entry => entry.symbol === symbol);
+    assert.ok(item, symbol + " 有看圖題");
+    assert.ok(item.reading.startsWith(symbol), `${item.focus} 的讀音 ${item.reading} 以 ${symbol} 開頭`);
+  }
+  learn(p, nextBatch);
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) {
+    const q = makeQuestion(p, { kind: "contrast", day, random: () => (i + 0.5) / 40 });
+    seen.add([...q.choices].sort().join(""));
+  }
+  assert.deepEqual(seen, new Set(["ㄋㄌ", "ㄍㄎ", "ㄅㄆ", "ㄉㄊ"].map(pair => [...pair].sort().join(""))));
+  const zebra = makeQuestion(learn(createProgress(), ["ㄅ"]), { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.99 });
+  assert.equal(zebra.prompt.label, "斑馬的斑");
+  assert.equal(zebra.prompt.reading, "ㄅㄢ", "不是卡片例詞「爸」的讀音");
+});
+
+test("contrast suggests the pair that the teaching order completes first", () => {
+  const onlyB = learn(createProgress(), ["ㄅ"]);
+  assert.equal(makeQuestion(onlyB, { kind: "contrast", day, random: () => 0 }), null);
+  assert.deepEqual(practiceAvailability(createProgress(), "contrast").pair, ["ㄋ", "ㄌ"], "雖然 ㄊ 已會，ㄋㄌ 會先學到");
+  const p = learn(createProgress(), ["ㄋ", "ㄍ"]);
+  assert.deepEqual(practiceAvailability(p, "contrast"), { ready: false, needs: ["ㄌ"], pair: ["ㄋ", "ㄌ"] });
 });

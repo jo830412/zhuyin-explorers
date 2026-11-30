@@ -1,4 +1,4 @@
-import { cardBySymbol, skillLevel } from "./learning.js";
+import { cardBySymbol, skillLevel, newCards } from "./learning.js";
 import { pictureItems, contrastPairs } from "./practice-content.js";
 
 export const practiceModes = {
@@ -101,7 +101,7 @@ function pictureQuestion(progress, { day, previousTarget, random }) {
       image: item.image, imageAlt: item.alt,
       ask: "「" + item.focus + "」" + item.position + "的音是哪一個？",
       cue: "聽聽看「" + item.focus + "」" + item.position + "的聲音",
-      word: item.word, focus: item.focus,
+      word: item.word, focus: item.focus, reading: item.reading,
     },
   };
 }
@@ -146,8 +146,13 @@ export function practiceAvailability(progress, kind) {
   const learned = learnedSymbols(progress);
   if (makeQuestion(progress, { kind, random: () => 0 })) return { ready: true, needs: [] };
   if (kind === "contrast") {
-    const missing = contrastPairs.map(pair => ({ pair, needs: pair.filter(symbol => !learned.includes(symbol)) }));
-    const closest = missing.reduce((best, item) => item.needs.length < best.needs.length ? item : best);
+    // 依教學順序，選最快能湊齊的那一組。
+    const upcoming = newCards(progress, Infinity);
+    const missing = contrastPairs.map(pair => {
+      const needs = pair.filter(symbol => !learned.includes(symbol));
+      return { pair, needs, wait: Math.max(...needs.map(symbol => upcoming.indexOf(symbol))) };
+    });
+    const closest = missing.reduce((best, item) => item.wait < best.wait ? item : best);
     return { ready: false, needs: closest.needs, pair: closest.pair };
   }
   if (kind === "picture") {
