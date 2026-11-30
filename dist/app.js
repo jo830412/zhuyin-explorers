@@ -7,6 +7,8 @@ import {
 import {
   practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, practiceFocus,
 } from "./practice.js";
+import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
+import { pickChineseVoice, speakable, pictureQuestionSpeech, sayItSpeech } from "./speech.js";
 
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
@@ -28,6 +30,7 @@ let filter = "all";
 let progressCard = null;
 let summary = null;
 let exportFallback = false;
+let challengeResult = null;
 let sound;
 let noticeTimer;
 
@@ -47,9 +50,76 @@ function save() {
   }
 }
 
+// 裝置設定（不是學習紀錄）：語音朗讀開關。
+const settingsKey = "zhuyin-settings-v1";
+const settings = { speech: true };
+try {
+  Object.assign(settings, JSON.parse(localStorage.getItem(settingsKey)) ?? {});
+} catch {
+  // 讀不到就用預設值。
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(settingsKey, JSON.stringify(settings));
+  } catch {
+    // 存不了也不影響練習。
+  }
+}
+
+// iPad 內建語音朗讀：只念詞語和指示，注音符號本身仍播教育部錄音。
+const speechSupported = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+let chineseVoice = null;
+let speechUnlocked = false;
+if (speechSupported) {
+  const refreshVoice = () => { chineseVoice = pickChineseVoice(speechSynthesis.getVoices()); };
+  refreshVoice();
+  speechSynthesis.addEventListener?.("voiceschanged", refreshVoice);
+}
+const canSpeak = () => speechSupported && settings.speech;
+
+let speechTimer;
+
+function stopSpeech() {
+  clearTimeout(speechTimer);
+  if (speechSupported) speechSynthesis.cancel();
+}
+
+function speak(text, delay = 0) {
+  const words = speakable(text);
+  clearTimeout(speechTimer);
+  if (!canSpeak() || !words) return false;
+  const run = () => {
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(words);
+    utterance.lang = chineseVoice?.lang ?? "zh-TW";
+    if (chineseVoice) utterance.voice = chineseVoice;
+    utterance.rate = 0.85;
+    speechSynthesis.speak(utterance);
+  };
+  if (delay) speechTimer = setTimeout(run, delay);
+  else run();
+  return true;
+}
+
+// iOS 要在第一次點擊時啟用語音，之後延遲播放才不會被擋。
+function unlockSpeech() {
+  if (speechUnlocked || !canSpeak()) return;
+  speechUnlocked = true;
+  const silent = new SpeechSynthesisUtterance(" ");
+  silent.volume = 0;
+  speechSynthesis.speak(silent);
+}
+
+function speakButton(text, label = "聽例詞") {
+  if (!canSpeak()) return "";
+  return button("speak", icon("sound") + label, "soft button-speak", escapeHtml(text));
+}
+
 function open(screenName) {
   screen = screenName;
   if (sound) sound.pause();
+  stopSpeech();
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
   app.querySelector("h1")?.focus({ preventScroll: true });
@@ -118,6 +188,7 @@ function listenButton(symbol, label = "聽發音") {
 function cardHint(card) {
   return `<div class="cue">
     <p class="cue-word">${card.word}</p><p class="reading">${card.reading}</p>
+    ${speakButton(card.word)}
     ${card.tip ? `<p class="panel-copy">${card.tip}</p>` : ""}
   </div>`;
 }
@@ -160,6 +231,56 @@ function starStrip() {
   </section>`;
 }
 
+function challengeBanner() {
+  const draft = progress.challengeDraft;
+  if (!draft && !challengeDue(progress)) return "";
+  const level = (progress.challenges?.length ?? 0) + 1;
+  const copy = draft
+    ? `第 ${level} 關已經念了 ${draft.results.length} / ${draft.queue.length} 個，繼續闖關吧！`
+    : `已經學了 ${Object.keys(progress.entries).length} 個注音，來闖第 ${level} 關，看看哪些都還記得！`;
+  return `<section class="challenge-banner" aria-labelledby="challenge-banner-title">
+    <div><h2 id="challenge-banner-title">闖關挑戰</h2><p>${copy}</p></div>
+    ${button("challenge", icon("play") + (draft ? "繼續闖關" : "去闖關"), "primary")}
+  </section>`;
+}
+
+function speechPanel() {
+  const status = !speechSupported
+    ? "這個瀏覽器不支援語音朗讀，題目和例詞請家長念。"
+    : chineseVoice
+      ? `目前使用「${chineseVoice.name}」的聲音。`
+      : "還沒找到中文語音，會用系統預設的聲音。如果念起來不像中文，請到 iPad「設定 → 輔助使用 → 朗讀內容 → 聲音 → 中文（台灣）」下載語音。";
+  return `<section class="panel" aria-labelledby="speech-title">
+    <h2 id="speech-title">語音朗讀</h2>
+    <p class="panel-copy">用 iPad 內建的聲音念看圖題的題目、例詞，以及答對後的「換你大聲念一次」。注音符號本身一律播教育部錄音。</p>
+    <p>${status}</p>
+    ${speechSupported ? `<div class="actions">
+      <button type="button" class="button button-outline filter" data-action="toggle-speech" data-value="" aria-pressed="${settings.speech}">語音朗讀：${settings.speech ? "開" : "關"}</button>
+      ${speakButton("斑馬的斑。斑，開頭的音是哪一個？", "試聽")}
+    </div>` : ""}
+  </section>`;
+}
+
+function challengePanel() {
+  const history = (progress.challenges ?? []).slice(-5).reverse().map((challenge, i) => {
+    const result = challengeSummary(challenge);
+    const again = [...result.hint, ...result.model];
+    const level = progress.challenges.length - i;
+    return `<li>第 ${level} 關 · ${challenge.date} · 自己念出 ${result.independent.length} / ${result.total}${again.length ? " · 要再練 " + again.join("、") : ""}</li>`;
+  }).join("");
+  const due = challengeDue(progress);
+  const note = progress.challengeDraft ? "有一關還沒念完，可以接著繼續。"
+    : due ? "已經又學了兩批新音，建議這次假日闖關一次。"
+      : `每學完兩批新音建議闖關一次（目前 ${batchesSinceChallenge(progress)} / 2 批），也可以隨時開始。`;
+  return `<section class="panel" aria-labelledby="challenge-title">
+    <h2 id="challenge-title">闖關挑戰</h2>
+    <p class="panel-copy">把學過的音挑最久沒抽查的念一遍，找出可能忘記的音。結果算進口頭認讀。</p>
+    ${history ? `<ul class="history-list">${history}</ul>` : ""}
+    <p>${note}</p>
+    <div class="actions">${button("challenge", progress.challengeDraft ? "繼續闖關" : "開始闖關挑戰", due || progress.challengeDraft ? "primary" : "outline")}</div>
+  </section>`;
+}
+
 function homeView() {
   const upcoming = progress.draft?.learnQueue?.length
     ? progress.draft.learnQueue
@@ -192,6 +313,7 @@ function homeView() {
         <span class="tile-copy"><strong>家長進度</strong><span>看看哪些會自己念，哪些要再練。</span></span>
       </button>
     </div>
+    ${challengeBanner()}
     ${starStrip()}
     <section class="symbol-strip" aria-labelledby="symbol-strip-title">
       <div><h2 id="symbol-strip-title">這週的注音</h2><p>點字卡聽發音</p></div>
@@ -218,18 +340,88 @@ function reviewView() {
   return `<section class="activity">
     ${activityHeader("你還記得嗎？", "週末練習 · 複習 " + (current + 1) + " / " + draft.reviewQueue.length, "稍後繼續")}
     ${stepBar(current + 1, draft.reviewQueue.length)}
-    <div class="panel exercise-panel">
+    ${recallPanels(card, draft.hintVisible, "hint", "grade")}
+  </section>`;
+}
+
+// 口頭抽查：只顯示大符號等孩子自己念，點提示後就不能記「自己答對」。
+function recallPanels(card, hintVisible, hintAction, gradeAction) {
+  return `<div class="panel exercise-panel">
       <p class="question-text">這是哪一個注音？</p>
       <div class="big-symbol">${card.symbol}</div>
-      ${draft.hintVisible ? cardHint(card) + listenButton(card.symbol, "聽示範") : button("hint", "給一點提示", "soft")}
+      ${hintVisible ? cardHint(card) + listenButton(card.symbol, "聽示範") : button(hintAction, "給一點提示", "soft")}
     </div>
     <section class="panel" aria-label="家長記錄">
       <h2>家長記錄</h2>
       <div class="grades">${
-        button("grade", ratings.independent, "mint", "independent", draft.hintVisible)
-        + button("grade", ratings.hint, "soft", "hint")
-        + button("grade", ratings.model, "outline", "model")
+        button(gradeAction, ratings.independent, "mint", "independent", hintVisible)
+        + button(gradeAction, ratings.hint, "soft", "hint")
+        + button(gradeAction, ratings.model, "outline", "model")
       }</div>
+    </section>`;
+}
+
+function challengeMap(done, justPassed = false) {
+  const total = Math.max(6, done + 1);
+  const nodes = Array.from({ length: total }, (_, i) => {
+    const state = (i < done ? "done" : i === done ? "next" : "") + (justPassed && i === done - 1 ? " just" : "");
+    const label = `第 ${i + 1} 關${i < done ? "：已闖過" : i === done ? "：下一關" : ""}`;
+    return `<li class="stage-node ${state}" aria-label="${label}"><span aria-hidden="true">${i < done ? "🦊" : i + 1}</span></li>`;
+  }).join("");
+  return `<ol class="challenge-map" aria-label="闖關地圖">${nodes}</ol>`;
+}
+
+function challengeIntroView() {
+  const done = progress.challenges?.length ?? 0;
+  const count = makeChallenge(progress).length;
+  return `<section class="activity">
+    ${activityHeader("闖關挑戰", `第 ${done + 1} 關`)}
+    <div class="panel exercise-panel">
+      ${challengeMap(done)}
+      <p class="question-text">看到注音就大聲念出來，念完 ${count} 個就過關！</p>
+      ${button("challenge-start", icon("play") + "開始闖關", "primary button-large")}
+    </div>
+    <section class="panel">
+      <h2>給家長</h2>
+      <p class="panel-copy">這一關會從他學過的音裡，挑最久沒抽查的 ${count} 個，大約 3～4 分鐘。請先讓他自己念，不要先提示；念不出來再按「給一點提示」。結果會算進口頭認讀，沒念出來的音下次週末練習會優先複習。中途可以按「稍後繼續」。</p>
+    </section>
+  </section>`;
+}
+
+function challengeView() {
+  const draft = progress.challengeDraft;
+  const current = draft.results.length;
+  const card = cardBySymbol[draft.queue[current]];
+  const level = (progress.challenges?.length ?? 0) + 1;
+  return `<section class="activity">
+    ${activityHeader("闖關挑戰", `第 ${level} 關 · ${current + 1} / ${draft.queue.length}`, "稍後繼續")}
+    ${stepBar(current + 1, draft.queue.length)}
+    ${recallPanels(card, draft.hintVisible, "challenge-hint", "challenge-grade")}
+  </section>`;
+}
+
+function challengeDoneView() {
+  const done = progress.challenges.length;
+  const result = challengeSummary(challengeResult);
+  const again = [...result.hint, ...result.model];
+  return `<section class="activity">
+    ${activityHeader(`闖過第 ${done} 關！`, "闖關挑戰")}
+    <div class="panel exercise-panel compact">
+      ${challengeMap(done, true)}
+      <p class="question-text">好厲害，你把 ${result.total} 個注音都念過一遍了！</p>
+    </div>
+    <section class="panel" aria-labelledby="report-title">
+      <h2 id="report-title">成績單（給家長）</h2>
+      <p>自己念出 <strong>${result.independent.length} / ${result.total}</strong> 個。</p>
+      <div class="summary-lines">
+        <div class="summary-line"><span>${ratings.independent}</span><strong>${result.independent.join("　") || "—"}</strong></div>
+        <div class="summary-line"><span>${ratings.hint}</span><strong>${result.hint.join("　") || "—"}</strong></div>
+        <div class="summary-line"><span>${ratings.model}</span><strong>${result.model.join("　") || "—"}</strong></div>
+      </div>
+      <p class="panel-copy">${again.length
+        ? `${again.join("、")} 下次週末練習會優先抽回來複習。如果想重教，可以在家長進度點那個注音聽示範。`
+        : "全部都自己念出來了，下次週末練習照常進行就好。"}</p>
+      <div class="actions">${button("home", "回首頁", "primary")}${button("progress", "查看家長進度")}</div>
     </section>
   </section>`;
 }
@@ -333,7 +525,10 @@ function questionPrompt(question) {
     return `<figure class="picture-card">
         <img src="./${prompt.image}" alt="${prompt.imageAlt}" width="240" height="240">
       </figure>
-      <p class="parent-line">請家長念：<strong>${prompt.word}的「${prompt.focus}」</strong></p>
+      ${canSpeak()
+        ? `<p class="parent-line">題目：<strong>${prompt.word}的「${prompt.focus}」</strong></p>
+          ${speakButton(pictureQuestionSpeech(prompt), "再聽一次題目")}`
+        : `<p class="parent-line">請家長念：<strong>${prompt.word}的「${prompt.focus}」</strong></p>`}
       <p class="question-text">${prompt.ask}</p>`;
   }
   return `<p class="question-text">${prompt.label}</p>
@@ -345,7 +540,10 @@ function questionCue(question) {
   if (question.kind === "picture") {
     return `<div class="cue">${button("listen", icon("sound") + prompt.cue, "soft", question.target)}</div>`;
   }
-  return `<div class="cue"><p class="${question.kind === "listen" ? "cue-word" : "panel-copy"}">${prompt.cue}</p></div>`;
+  if (question.kind === "listen") {
+    return `<div class="cue"><p class="cue-word">${prompt.cue}</p>${speakButton(prompt.cue, "聽線索")}</div>`;
+  }
+  return `<div class="cue"><p class="panel-copy">${prompt.cue}</p></div>`;
 }
 
 function questionResult(question) {
@@ -361,7 +559,7 @@ function questionResult(question) {
       <p class="panel-copy">念完再聽示範，比比看像不像。</p>
       ${listenButton(card.symbol, "聽示範比比看")}
     </div>`;
-  return `${sayIt}<div class="cue"><p class="cue-word">${word}</p><p class="reading">${reading}</p></div>${compare}`;
+  return `${sayIt}<div class="cue"><p class="cue-word">${word}</p><p class="reading">${reading}</p>${speakButton(word)}</div>${compare}`;
 }
 
 const praises = ["找到了！", "答對了！", "好厲害！", "你聽得好仔細！"];
@@ -488,6 +686,8 @@ function progressView() {
         <div class="actions">${listenButton(detail.symbol)}</div>
       </div>` : ""}
     </section>
+    ${challengePanel()}
+    ${speechPanel()}
     ${gamesPanel()}
     <section class="panel">
       <h2>近期週末練習</h2>
@@ -512,6 +712,7 @@ function render() {
   app.innerHTML = ({
     home: homeView, review: reviewView, ready: readyView, learn: learnView,
     summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
+    "challenge-intro": challengeIntroView, challenge: challengeView, "challenge-done": challengeDoneView,
   })[screen]();
 }
 
@@ -534,6 +735,39 @@ function grade(outcome) {
   draft.hintVisible = false;
   save();
   open(draft.phase);
+}
+
+function openChallenge() {
+  open(progress.challengeDraft ? "challenge" : "challenge-intro");
+}
+
+function startChallenge() {
+  if (!progress.challengeDraft) {
+    const queue = makeChallenge(progress);
+    if (!queue.length) return open("home");
+    progress.challengeDraft = { queue, results: [], hintVisible: false };
+    save();
+  }
+  open("challenge");
+}
+
+function gradeChallenge(outcome) {
+  const draft = progress.challengeDraft;
+  if (draft.hintVisible && outcome === "independent") outcome = "hint";
+  const symbol = draft.queue[draft.results.length];
+  draft.results.push({ symbol, outcome });
+  recordRecall(progress, symbol, outcome, today());
+  draft.hintVisible = false;
+  if (draft.results.length < draft.queue.length) {
+    save();
+    open("challenge");
+    return;
+  }
+  challengeResult = { date: today(), results: draft.results };
+  (progress.challenges ??= []).push(challengeResult);
+  progress.challengeDraft = null;
+  save();
+  open("challenge-done");
 }
 
 function beginLearning() {
@@ -578,10 +812,18 @@ function roundQuestion(index, previousTarget = practice?.round ? practice.state.
     const question = makeQuestion(progress, { kind, day: today(), previousTarget });
     if (question) {
       practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false, round: { index } };
-      return open("play");
+      open("play");
+      announceQuestion();
+      return;
     }
   }
   open("summary");
+}
+
+// 看圖題一出現就把題目念出來，孩子不用等大人。
+function announceQuestion() {
+  const { question } = practice.state;
+  if (question.kind === "picture") speak(pictureQuestionSpeech(question.prompt));
 }
 
 function endRound() {
@@ -600,6 +842,7 @@ function startPractice(kind, followUp) {
   }
   practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
   open("play");
+  announceQuestion();
 }
 
 let chimeContext;
@@ -632,6 +875,8 @@ function completePractice() {
   if (practice.round && practice.earned && summary?.games) summary.games.push(state.question.target);
   save();
   if (practice.earned) playChime();
+  // 他還不識字，用語音請他開口念；等提示音結束再說。
+  speak(sayItSpeech[state.outcome], practice.earned ? 650 : 150);
   // 雙音答錯過的那一對，下一題優先再出。
   practice.retry = kind === "contrast" && state.outcome !== "first" ? state.question.prompt.pair : null;
   render();
@@ -672,6 +917,7 @@ function skipQuestion() {
 
 function playClip(file, onError) {
   if (sound) sound.pause();
+  stopSpeech();
   let failed = false;
   const fail = () => {
     if (failed) return;
@@ -749,6 +995,26 @@ const actions = {
     focusButton("listen");
   },
   grade,
+  speak: text => {
+    if (sound) sound.pause();
+    speak(text);
+  },
+  "toggle-speech": () => {
+    settings.speech = !settings.speech;
+    saveSettings();
+    if (!settings.speech) stopSpeech();
+    render();
+    focusButton("toggle-speech");
+  },
+  challenge: openChallenge,
+  "challenge-start": startChallenge,
+  "challenge-grade": gradeChallenge,
+  "challenge-hint": () => {
+    progress.challengeDraft.hintVisible = true;
+    save();
+    render();
+    focusButton("listen");
+  },
   count: n => {
     progress.draft.count = Number(n);
     save();
@@ -783,7 +1049,9 @@ const actions = {
 
 document.addEventListener("click", event => {
   const target = event.target.closest("button[data-action]");
-  if (target && !target.disabled) actions[target.dataset.action]?.(target.dataset.value);
+  if (!target || target.disabled) return;
+  unlockSpeech();
+  actions[target.dataset.action]?.(target.dataset.value);
 });
 
 render();

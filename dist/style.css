@@ -175,6 +175,18 @@ p { line-height: 1.7; }
   .sticker-book { width: 100%; }
   .day-mark { width: 40px; height: 40px; }
 }
+.challenge-banner { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; padding: 20px 26px; border-radius: var(--round); background: #e3f1fb; border: 1px solid #bcdcf1; }
+.challenge-banner h2 { font-size: 1.2rem; color: #1f4f73; }
+.challenge-banner p { color: #3b5568; }
+.challenge-map { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; position: relative; }
+.stage-node { position: relative; }
+.stage-node + .stage-node::before { content: ""; position: absolute; left: -10px; top: 50%; width: 10px; border-top: 3px dotted #cdbfe6; }
+.stage-node span { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: #f4f0fa; border: 2px solid #e2d8f2; color: #a497bd; font-weight: 800; font-size: 1.15rem; }
+.stage-node.done span { background: #ffe9b8; border-color: #f0a92e; font-size: 1.6rem; }
+.stage-node.next span { background: var(--purple); border-color: var(--purple-dark); color: #fff; box-shadow: 0 0 0 4px #e2d6fb; }
+.exercise-panel.compact { min-height: 0; }
+.stage-node.just span { animation: pop .6s ease-out; }
+@media (prefers-reduced-motion: reduce) { .stage-node.just span { animation: none; } }
 .transfer-label { font-weight: 700; }
 .transfer-text { width: 100%; font: .9rem/1.5 ui-monospace, Menlo, monospace; padding: 10px 12px; border: 1px solid #ded5e8; border-radius: 13px; background: #fff; color: var(--ink); resize: vertical; }
 .transfer-text:focus-visible { outline: 3px solid var(--purple); outline-offset: 2px; }

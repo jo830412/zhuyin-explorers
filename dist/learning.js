@@ -183,7 +183,8 @@ export function makeReview(progress, day) {
       : [];
   const old = shuffle(Object.keys(progress.entries).filter(symbol => !recent.includes(symbol)));
   old.sort((a, b) => reviewPriority(progress.entries[b], day) - reviewPriority(progress.entries[a], day));
-  const limit = recent.length ? 2 : 6;
+  // 最多 6 張；舊音依 reviewPriority 排序，闖關或抽查時沒念出來的音排最前面。
+  const limit = recent.length ? Math.max(2, 6 - recent.length) : 6;
   return shuffle([...recent, ...old.slice(0, limit)]);
 }
 
