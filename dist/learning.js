@@ -52,8 +52,8 @@ export function createProgress() {
 const exportTag = "zhuyin-explorers-progress";
 
 /** 把學習紀錄打包成一段文字，方便換網址或換裝置時貼過去。 */
-export function exportProgress(progress, day = today()) {
-  return JSON.stringify({ app: exportTag, version: 1, exported: day, progress });
+export function exportProgress(progress, day = today(), extra = {}) {
+  return JSON.stringify({ app: exportTag, version: 1, exported: day, progress, ...extra });
 }
 
 /** 讀回匯出的文字（也接受直接貼上的舊版紀錄）。格式不對時丟出可以給家長看的錯誤。 */

@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  mathLevels, createMathProgress, normalizeMath, levelFacts, equationText, mathQuestionSpeech, mathAnswerSpeech,
+  frameCells, answerPad, pickFact, makeMathRound, startMathQuestion, answerMath, recordMath, levelMastery,
+  finishMathRound, troubleFacts, mathRoundSize, useMathHint, mathHintVisible, factLabel, mathFromTransfer,
+} from "../dist/math.js";
+import { createProgress, exportProgress, parseProgress } from "../dist/learning.js";
+
+const sequence = values => {
+  let i = 0;
+  return () => values[i++ % values.length];
+};
+
+test("every level only asks questions within 10", () => {
+  mathLevels.forEach((level, index) => {
+    const facts = levelFacts(index);
+    assert.ok(facts.length >= 9, level.id + " 至少有 9 題");
+    for (const fact of facts) {
+      assert.ok(fact.answer >= 0 && fact.answer <= 10, fact.key);
+      if (fact.type === "add") assert.ok(fact.a + fact.b <= 10, fact.key);
+      if (fact.type === "sub") assert.ok(fact.b <= fact.a && fact.a <= 10, fact.key);
+      assert.ok(answerPad(index).includes(fact.answer), "答案按鈕要有 " + fact.answer);
+      assert.equal(new Set(facts.map(item => item.key)).size, facts.length, "題目不重複");
+    }
+  });
+  assert.ok(levelFacts(1).every(fact => fact.answer <= 5), "5 以內的關卡不超過 5");
+  assert.ok(levelFacts(2).every(fact => fact.answer >= 6), "10 以內的關卡要超過 5");
+  assert.ok(!answerPad(0).includes(0), "數一數沒有 0");
+});
+
+test("the ten-frame shows the story of each question", () => {
+  assert.deepEqual(frameCells({ type: "add", a: 3, b: 2 }).slice(0, 6), ["first", "first", "first", "second", "second", "empty"]);
+  const take = frameCells({ type: "sub", a: 7, b: 3 });
+  assert.equal(take.filter(cell => cell === "first").length, 4, "剩下 4 個");
+  assert.equal(take.filter(cell => cell === "gone").length, 3, "拿走 3 個");
+  assert.equal(frameCells({ type: "make10", a: 6 }).filter(cell => cell === "empty").length, 4);
+});
+
+test("questions and answers are read as full sentences", () => {
+  const [add] = levelFacts(1);
+  assert.equal(equationText({ type: "add", a: 3, b: 2 }), "3 + 2 = ?");
+  assert.equal(equationText({ type: "sub", a: 7, b: 3 }, 4), "7 − 3 = 4");
+  assert.equal(mathQuestionSpeech({ type: "sub", a: 7, b: 3 }), "有 7 個，拿走 3 個，還剩幾個？");
+  assert.equal(mathQuestionSpeech({ type: "add", a: 3, b: 2, bare: true }), "3 加 2，等於多少？");
+  assert.equal(mathAnswerSpeech({ type: "add", a: 3, b: 2, answer: 5 }), "3 加 2，等於 5。");
+  assert.match(mathQuestionSpeech(add), /總共有幾個/);
+});
+
+test("a wrong answer gives a counting hint first, then shows the answer", () => {
+  const fact = { type: "add", a: 3, b: 2, answer: 5, level: 1, key: "3+2" };
+  let state = startMathQuestion(fact);
+  state = answerMath(state, 4);
+  assert.equal(state.outcome, null, "第一次答錯先給提示");
+  assert.deepEqual(state.misses, [4]);
+  assert.equal(answerMath(state, 4), state, "同一個錯的數字不會再算一次");
+  assert.equal(answerMath(state, 5).outcome, "hint");
+  assert.equal(answerMath(state, 6).outcome, "shown");
+  assert.equal(answerMath(startMathQuestion(fact), 5).outcome, "first");
+});
+
+test("missed facts come back more often and just-solved facts rest", () => {
+  const math = createMathProgress();
+  recordMath(math, { level: 0, key: "count:7" }, "shown", "2026-12-05");
+  for (let n = 1; n <= 10; n += 1) if (n !== 7) recordMath(math, { level: 0, key: "count:" + n }, "first", "2026-12-05");
+  const picks = Array.from({ length: 200 }, (_, i) => pickFact(math, 0, { random: () => (i + 0.5) / 200 }).key);
+  const sevens = picks.filter(key => key === "count:7").length;
+  assert.ok(sevens > 200 / 10 * 3, `答錯的 7 要明顯多出現（${sevens} 次）`);
+});
+
+test("a round has five different questions and reviews one earlier level", () => {
+  const math = createMathProgress();
+  math.level = 3;
+  math.unlocked = 3;
+  const round = makeMathRound(math, { random: sequence([0.1, 0.5, 0.9, 0.3, 0.7, 0.2]) });
+  assert.equal(round.length, mathRoundSize);
+  assert.equal(new Set(round.map(fact => fact.key)).size, mathRoundSize);
+  assert.ok(round[2].level < 3, "第 3 題是前面關卡的複習");
+  assert.ok(round.filter(fact => fact.level === 3).length === 4);
+  assert.ok(makeMathRound(createMathProgress()).every(fact => fact.level === 0), "第一關沒有複習題");
+
+  recordMath(math, { level: 1, key: "2+2" }, "hint", "2026-12-05");
+  const review = makeMathRound(math, { random: sequence([0.5]) });
+  assert.equal(review[2].level, 1, "答錯過的關卡優先複習");
+});
+
+test("five of the last six right on the first try unlocks the next level", () => {
+  const math = createMathProgress();
+  const day = "2026-12-05";
+  const results = ["first", "first", "hint", "first", "first"].map((outcome, i) => {
+    recordMath(math, { level: 0, key: "count:" + (i + 1) }, outcome, day);
+    return { outcome };
+  });
+  assert.equal(finishMathRound(math, results, day).leveledUp, false, "才 5 題還不升級");
+  recordMath(math, { level: 0, key: "count:9" }, "first", day);
+  assert.deepEqual(levelMastery(math, 0), { answered: 6, first: 5, mastered: true });
+  assert.deepEqual(finishMathRound(math, [{ outcome: "first" }], day), { leveledUp: true, level: 1 });
+  assert.equal(math.unlocked, 1);
+  assert.equal(math.rounds.length, 2);
+
+  math.level = 0; // 家長讓他回去玩簡單的，不會再跳關
+  assert.equal(finishMathRound(math, [], day).leveledUp, false);
+});
+
+test("trouble facts list what is still missed and drop what was later solved", () => {
+  const math = createMathProgress();
+  const day = "2026-12-05";
+  recordMath(math, { level: 3, key: "7-3" }, "shown", day);
+  recordMath(math, { level: 3, key: "7-3" }, "hint", day);
+  recordMath(math, { level: 3, key: "5-2" }, "hint", day);
+  recordMath(math, { level: 3, key: "9-4" }, "hint", day);
+  recordMath(math, { level: 3, key: "9-4" }, "first", day);
+  assert.deepEqual(troubleFacts(math, 3), ["7-3", "5-2"]);
+});
+
+test("saved math progress is cleaned up when it is broken", () => {
+  assert.deepEqual(normalizeMath(null), createMathProgress());
+  assert.deepEqual(normalizeMath({ history: "x" }), createMathProgress());
+  const fixed = normalizeMath({ level: 9, unlocked: 2, history: [], rounds: [] });
+  assert.equal(fixed.unlocked, 2);
+  assert.equal(fixed.level, 2, "目前關卡不能超過已解鎖的關卡");
+});
+
+test("asking to count the dots first means the answer counts as with a hint", () => {
+  const fact = { type: "add", a: 1, b: 1, answer: 2, bare: true, level: 5, key: "1+1" };
+  const state = useMathHint(startMathQuestion(fact));
+  assert.equal(mathHintVisible(state), true);
+  assert.equal(mathHintVisible(startMathQuestion(fact)), false);
+  assert.equal(answerMath(state, 2).outcome, "hint");
+});
+
+test("math travels with the zhuyin records when moving devices", () => {
+  const math = createMathProgress();
+  math.unlocked = 2;
+  math.level = 2;
+  const text = exportProgress(createProgress(), "2026-12-05", { math });
+  assert.ok(parseProgress(text).entries, "注音紀錄照樣讀得回來");
+  assert.equal(mathFromTransfer(text).unlocked, 2);
+  assert.equal(mathFromTransfer(exportProgress(createProgress())), null, "舊版紀錄沒有數學");
+  assert.equal(mathFromTransfer("亂打"), null);
+  assert.equal(factLabel("7-3"), "7 − 3");
+  assert.equal(factLabel("count:6"), "數 6 個");
+});

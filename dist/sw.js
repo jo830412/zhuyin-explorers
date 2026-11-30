@@ -1,9 +1,9 @@
 
-const cacheName = "zhuyin-garden-v8";
+const cacheName = "zhuyin-garden-v9";
 const appRoot = new URL("./", self.location.href);
 const index = new URL("index.html", appRoot).href;
 const assets = [
-  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js", "challenge.js", "speech.js",
+  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js", "challenge.js", "speech.js", "math.js",
   "app.webmanifest", "assets/fox.webp",
   "assets/icon-180.png", "assets/icon-192.png", "assets/icon-512.png",
   "assets/practice/kite.svg", "assets/practice/rabbit.svg", "assets/practice/milk.svg",

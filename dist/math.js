@@ -1,0 +1,231 @@
+// 10 以內加減的數學小遊戲：題目、關卡與進度。紀錄和注音分開存，互不影響。
+// 教法順序：先看十格框數量 → 用點點合起來、拿走 → 湊成 10（拆數）→ 最後才只看算式。
+
+export const mathStorageKey = "zhuyin-math-progress-v1";
+export const mathRoundSize = 5;
+
+export const mathLevels = [
+  { id: "count", title: "數一數", goal: "看十格框，說出有幾個。", icon: "🍓" },
+  { id: "add5", title: "合起來（5 以內）", goal: "兩堆點點合起來，總共有幾個。", icon: "➕" },
+  { id: "add10", title: "合起來（10 以內）", goal: "合起來超過 5，看十格框接著數。", icon: "🧺" },
+  { id: "sub", title: "拿走", goal: "拿走幾個，還剩幾個。", icon: "➖" },
+  { id: "make10", title: "湊成 10", goal: "還差幾個才滿 10。這是以後學進位的基礎。", icon: "🔟" },
+  { id: "equation", title: "只看算式", goal: "不看點點，直接算 10 以內的加減。", icon: "🧮" },
+];
+
+const historyLimit = 300;
+const roundLimit = 80;
+
+export function createMathProgress() {
+  return { version: 1, level: 0, unlocked: 0, history: [], rounds: [] };
+}
+
+/** 讀回存檔；格式不對就給一份新的。 */
+export function normalizeMath(data) {
+  const fresh = createMathProgress();
+  if (!data || typeof data !== "object" || !Array.isArray(data.history) || !Array.isArray(data.rounds)) return fresh;
+  const clampLevel = n => Math.min(mathLevels.length - 1, Math.max(0, Number.isInteger(n) ? n : 0));
+  const unlocked = clampLevel(data.unlocked);
+  return { ...fresh, ...data, unlocked, level: Math.min(clampLevel(data.level), unlocked) };
+}
+
+const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+/** 每一關所有可能的題目。題目 key 例如 "3+2"、"7-3"、"count:6"、"make10:4"。 */
+export function levelFacts(level) {
+  const id = mathLevels[level]?.id;
+  const facts = [];
+  if (id === "count") range(1, 10).forEach(n => facts.push({ type: "count", a: n, answer: n }));
+  if (id === "add5") range(1, 4).forEach(a => range(1, 5 - a).forEach(b => facts.push({ type: "add", a, b, answer: a + b })));
+  if (id === "add10") range(1, 9).forEach(a => range(1, 10 - a).forEach(b => {
+    if (a + b >= 6) facts.push({ type: "add", a, b, answer: a + b });
+  }));
+  if (id === "sub") range(2, 10).forEach(a => range(1, a).forEach(b => facts.push({ type: "sub", a, b, answer: a - b })));
+  if (id === "make10") range(1, 9).forEach(a => facts.push({ type: "make10", a, answer: 10 - a }));
+  if (id === "equation") {
+    range(1, 9).forEach(a => range(1, 10 - a).forEach(b => facts.push({ type: "add", a, b, answer: a + b, bare: true })));
+    range(2, 10).forEach(a => range(1, a).forEach(b => facts.push({ type: "sub", a, b, answer: a - b, bare: true })));
+  }
+  return facts.map(fact => ({ ...fact, level, key: factKey(fact) }));
+}
+
+export function factKey(fact) {
+  if (fact.type === "add") return `${fact.a}+${fact.b}`;
+  if (fact.type === "sub") return `${fact.a}-${fact.b}`;
+  return `${fact.type}:${fact.a}`;
+}
+
+/** 算式文字，例如「3 + 2 = ?」；數一數、湊成 10 沒有算式。 */
+export function equationText(fact, answer = "?") {
+  if (fact.type === "add") return `${fact.a} + ${fact.b} = ${answer}`;
+  if (fact.type === "sub") return `${fact.a} − ${fact.b} = ${answer}`;
+  if (fact.type === "make10") return `${fact.a} + ${answer} = 10`;
+  return "";
+}
+
+/** 念給孩子聽的題目。 */
+export function mathQuestionSpeech(fact) {
+  if (fact.bare) return fact.type === "add" ? `${fact.a} 加 ${fact.b}，等於多少？` : `${fact.a} 減 ${fact.b}，等於多少？`;
+  if (fact.type === "count") return "這裡有幾個？";
+  if (fact.type === "add") return `有 ${fact.a} 個，再來 ${fact.b} 個，總共有幾個？`;
+  if (fact.type === "sub") return `有 ${fact.a} 個，拿走 ${fact.b} 個，還剩幾個？`;
+  return `有 ${fact.a} 個，還差幾個，才滿 10 個？`;
+}
+
+/** 答完念的完整句子，讓他聽到整個算式。 */
+export function mathAnswerSpeech(fact) {
+  if (fact.type === "count") return `${fact.answer} 個。`;
+  if (fact.type === "add") return `${fact.a} 加 ${fact.b}，等於 ${fact.answer}。`;
+  if (fact.type === "sub") return `${fact.a} 減 ${fact.b}，等於 ${fact.answer}。`;
+  return `${fact.a} 再加 ${fact.answer}，就是 10。`;
+}
+
+/** 十格框裡每一格的樣子：first 原本的、second 加進來的、gone 被拿走的、empty 空格。 */
+export function frameCells(fact) {
+  const cells = Array(10).fill("empty");
+  if (fact.type === "count" || fact.type === "make10") cells.fill("first", 0, fact.a);
+  if (fact.type === "add") {
+    cells.fill("first", 0, fact.a);
+    cells.fill("second", fact.a, fact.a + fact.b);
+  }
+  if (fact.type === "sub") {
+    cells.fill("first", 0, fact.a - fact.b);
+    cells.fill("gone", fact.a - fact.b, fact.a);
+  }
+  return cells;
+}
+
+/** 選答案要用的數字：會出現 0 的關卡才放 0。 */
+export function answerPad(level) {
+  const id = mathLevels[level]?.id;
+  return id === "sub" || id === "equation" ? range(0, 10) : range(1, 10);
+}
+
+function lastOutcome(math, key) {
+  for (let i = math.history.length - 1; i >= 0; i -= 1) {
+    if (math.history[i].key === key) return math.history[i].outcome;
+  }
+  return null;
+}
+
+/** 題目權重：上次答錯的多出現，剛剛一次答對的少出現。 */
+export function factWeight(math, fact) {
+  const last = lastOutcome(math, fact.key);
+  let weight = last === null ? 2 : last === "first" ? 1 : 4;
+  const recent = math.history.slice(-12);
+  if (recent.some(item => item.key === fact.key && item.outcome === "first")) weight *= 0.25;
+  return weight;
+}
+
+function weightedPick(items, weights, random) {
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  let roll = random() * total;
+  for (let i = 0; i < items.length; i += 1) {
+    roll -= weights[i];
+    if (roll < 0) return items[i];
+  }
+  return items.at(-1);
+}
+
+export function pickFact(math, level, { exclude = [], random = Math.random } = {}) {
+  const facts = levelFacts(level);
+  const pool = facts.filter(fact => !exclude.includes(fact.key));
+  const options = pool.length ? pool : facts;
+  return weightedPick(options, options.map(fact => factWeight(math, fact)), random);
+}
+
+/** 一回合 5 題：大多是目前的關卡，第 3 題回頭複習一題前面的關卡（答錯過的優先）。 */
+export function makeMathRound(math, { level = math.level, random = Math.random } = {}) {
+  const plan = Array(mathRoundSize).fill(level);
+  if (level > 0) {
+    const missedLevels = [...new Set(math.history
+      .filter(item => item.level < level && item.outcome !== "first").map(item => item.level))];
+    const earlier = missedLevels.length ? missedLevels : range(0, level - 1);
+    plan[2] = earlier[Math.floor(random() * earlier.length)];
+  }
+  const used = [];
+  return plan.map(planned => {
+    const fact = pickFact(math, planned, { exclude: used, random });
+    used.push(fact.key);
+    return fact;
+  });
+}
+
+export function startMathQuestion(fact) {
+  return { fact, misses: [], helped: false, outcome: null };
+}
+
+/** 孩子自己按「數一數」：之後答對算「提示後答對」。 */
+export function useMathHint(state) {
+  return state.outcome !== null || state.helped ? state : { ...state, helped: true };
+}
+
+export const mathHintVisible = state => state.helped || state.misses.length > 0 || state.outcome === "shown";
+
+/** 第一次答錯給提示（數點點），第二次答錯就看答案。 */
+export function answerMath(state, value) {
+  if (state.outcome !== null || state.misses.includes(value)) return state;
+  if (value === state.fact.answer) return { ...state, outcome: state.misses.length || state.helped ? "hint" : "first" };
+  const misses = [...state.misses, value];
+  return { ...state, misses, outcome: misses.length >= 2 ? "shown" : null };
+}
+
+export function recordMath(math, fact, outcome, day) {
+  math.history.push({ date: day, level: fact.level, key: fact.key, outcome });
+  if (math.history.length > historyLimit) math.history.splice(0, math.history.length - historyLimit);
+}
+
+/** 這一關的最近表現：最近 6 題裡至少 5 題一次就答對，就算過關。 */
+export function levelMastery(math, level) {
+  const recent = math.history.filter(item => item.level === level).slice(-6);
+  const first = recent.filter(item => item.outcome === "first").length;
+  return { answered: recent.length, first, mastered: recent.length >= 6 && first >= 5 };
+}
+
+/** 回合結束時記錄並判斷升級；回傳 { leveledUp, level }。 */
+export function finishMathRound(math, results, day) {
+  const level = math.level;
+  const first = results.filter(item => item.outcome === "first").length;
+  math.rounds.push({ date: day, level, first, total: results.length });
+  if (math.rounds.length > roundLimit) math.rounds.splice(0, math.rounds.length - roundLimit);
+  const canLevelUp = level === math.unlocked && level < mathLevels.length - 1;
+  if (canLevelUp && levelMastery(math, level).mastered) {
+    math.unlocked = level + 1;
+    math.level = level + 1;
+    return { leveledUp: true, level: math.level };
+  }
+  return { leveledUp: false, level };
+}
+
+/** 家長頁用：某一關裡最常答錯的題目。 */
+export function troubleFacts(math, level, limit = 4) {
+  const misses = new Map();
+  for (const item of math.history) {
+    if (item.level !== level) continue;
+    if (item.outcome === "first") misses.delete(item.key);
+    else misses.set(item.key, (misses.get(item.key) ?? 0) + 1);
+  }
+  return [...misses.entries()].sort((a, b) => b[1] - a[1]).slice(0, limit).map(([key]) => key);
+}
+
+/** 家長頁顯示題目用，例如 "7-3" → "7 − 3"。 */
+export function factLabel(key) {
+  const [type, n] = key.split(":");
+  if (type === "count") return `數 ${n} 個`;
+  if (type === "make10") return `${n} 湊 10`;
+  return key.replace("+", " + ").replace("-", " − ");
+}
+
+/** 從「搬移學習紀錄」的文字裡取出數學紀錄；舊版的紀錄沒有數學就回傳 null。 */
+export function mathFromTransfer(text) {
+  try {
+    const data = JSON.parse(String(text ?? "").trim());
+    return data?.math ? normalizeMath(data.math) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function mathRoundsOn(math, day) {
+  return math.rounds.filter(round => round.date === day).length;
+}

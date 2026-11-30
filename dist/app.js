@@ -9,6 +9,11 @@ import {
 } from "./practice.js";
 import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
 import { pickChineseVoice, speakable, pictureQuestionSpeech, sayItSpeech } from "./speech.js";
+import {
+  mathStorageKey, mathLevels, mathRoundSize, createMathProgress, normalizeMath, equationText, mathQuestionSpeech,
+  mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
+  recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn,
+} from "./math.js";
 
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
@@ -34,6 +39,17 @@ let challengeResult = null;
 let sound;
 let noticeTimer;
 
+// 數學小遊戲的紀錄，和注音分開存。
+let math = createMathProgress();
+try {
+  math = normalizeMath(JSON.parse(localStorage.getItem(mathStorageKey)));
+} catch {
+  storageError = true;
+}
+// 一回合數學的畫面狀態：{ facts, index, state, results }
+let mathPlay = null;
+let mathResult = null;
+
 function inform(message, persistent = false) {
   clearTimeout(noticeTimer);
   notice.textContent = message;
@@ -49,6 +65,17 @@ function save() {
     inform("這個瀏覽器目前無法儲存。這次的練習暫時只保留在畫面上。", true);
   }
 }
+
+function saveMath() {
+  try {
+    localStorage.setItem(mathStorageKey, JSON.stringify(math));
+  } catch {
+    storageError = true;
+    inform("這個瀏覽器目前無法儲存。這次的練習暫時只保留在畫面上。", true);
+  }
+}
+
+const transferText = () => exportProgress(progress, today(), { math });
 
 // 裝置設定（不是學習紀錄）：語音朗讀開關。
 const settingsKey = "zhuyin-settings-v1";
@@ -137,7 +164,7 @@ function escapeHtml(text) {
 
 async function exportRecords() {
   try {
-    await navigator.clipboard.writeText(exportProgress(progress));
+    await navigator.clipboard.writeText(transferText());
     exportFallback = false;
     inform("已複製學習紀錄。到新的網址打開「家長進度」貼上就可以匯入。");
   } catch {
@@ -162,10 +189,16 @@ function importRecords() {
     inform(error.message);
     return;
   }
+  const importedMath = mathFromTransfer(text);
   const touched = Object.keys(imported.entries).length;
-  if (!window.confirm(`要匯入 ${touched} 個注音、${imported.sessions.length} 次週末練習的紀錄嗎？這台裝置目前的紀錄會被取代。`)) return;
+  const mathNote = importedMath ? `，以及數學 ${importedMath.rounds.length} 回合` : "";
+  if (!window.confirm(`要匯入 ${touched} 個注音、${imported.sessions.length} 次週末練習${mathNote}的紀錄嗎？這台裝置目前的紀錄會被取代。`)) return;
   progress = imported;
   save();
+  if (importedMath) {
+    math = importedMath;
+    saveMath();
+  }
   practice = null;
   progressCard = null;
   exportFallback = false;
@@ -307,6 +340,10 @@ function homeView() {
       <button class="home-tile sun" type="button" data-action="choose">
         <span class="tile-icon" aria-hidden="true">${icon("grid")}</span>
         <span class="tile-copy"><strong>選玩法</strong><span>聽音、看圖或比一比。</span></span>
+      </button>
+      <button class="home-tile coral" type="button" data-action="math">
+        <span class="tile-icon math-icon" aria-hidden="true">1+2</span>
+        <span class="tile-copy"><strong>數學小遊戲</strong><span>數點點，算 10 以內的加減。</span></span>
       </button>
       <button class="home-tile mint" type="button" data-action="progress">
         <span class="tile-icon" aria-hidden="true">${icon("book")}</span>
@@ -614,6 +651,132 @@ function questionView() {
   </section>`;
 }
 
+// ---- 數學小遊戲 ----
+
+function frameLabel(fact) {
+  if (fact.type === "add") return `十格框：${fact.a} 個紅點和 ${fact.b} 個藍點`;
+  if (fact.type === "sub") return `十格框：${fact.a} 個點，其中 ${fact.b} 個被拿走`;
+  return `十格框：${fact.a} 個點`;
+}
+
+// 十格框：上下兩排、一排 5 格。數一數時在要數的點上標 1、2、3……
+function tenFrame(fact, counting) {
+  let n = 0;
+  const cells = frameCells(fact).map(cell => {
+    const counted = counting && (fact.type === "make10" ? cell === "empty" : cell === "first" || cell === "second");
+    return `<span class="frame-cell ${cell}${counted ? " counted" : ""}">${counted ? `<b>${++n}</b>` : ""}</span>`;
+  }).join("");
+  return `<div class="ten-frame" role="img" aria-label="${frameLabel(fact)}">${cells}</div>`;
+}
+
+const mathPraises = ["答對了！", "好厲害！", "算對了！"];
+
+function mathCaption(state) {
+  const { fact, outcome } = state;
+  if (outcome === "shown") return `答案是 ${fact.answer}。一起數一數：${mathAnswerSpeech(fact)}`;
+  if (outcome === "hint") return "數一數就找到了！" + mathAnswerSpeech(fact);
+  return mathPraises[(mathPlay?.results.length ?? 0) % mathPraises.length] + mathAnswerSpeech(fact);
+}
+
+function mathHomeView() {
+  const tiles = mathLevels.map((level, i) => {
+    const name = `第 ${i + 1} 關 · ${level.title}`;
+    if (i > math.unlocked) {
+      return `<div class="mode-tile locked"><strong>${name}</strong><span>${level.goal}</span>
+        <span class="locked-note">過了前一關就會打開。</span></div>`;
+    }
+    const tag = i === math.level ? "現在這關" : i < math.unlocked && levelMastery(math, i).answered ? "已過關 ⭐" : "已打開";
+    return `<button class="mode-tile ${i === math.level ? "current" : ""}" type="button" data-action="math-level" data-value="${i}">
+      <strong>${name}</strong><span>${level.goal}</span><span class="level-tag">${tag}</span></button>`;
+  }).join("");
+  const played = mathRoundsOn(math, today());
+  return `<section class="activity">
+    ${activityHeader("數學小遊戲", "10 以內的加減")}
+    <div class="panel math-start">
+      <p class="question-text">第 ${math.level + 1} 關：${mathLevels[math.level].title}</p>
+      <p class="panel-copy">一回合 ${mathRoundSize} 題，大約 3 分鐘。${played ? `今天已經玩了 ${played} 回合。` : ""}</p>
+      <div class="actions">${button("math-start", icon("play") + "開始玩", "primary button-large")}</div>
+    </div>
+    <div class="mode-list">${tiles}</div>
+    <p class="panel-copy">最近 6 題裡有 5 題一次就答對，就會打開下一關。已經打開的關卡都可以點進去玩。</p>
+  </section>`;
+}
+
+function mathQuestionView() {
+  const { facts, index, state } = mathPlay;
+  const { fact } = state;
+  const done = state.outcome !== null;
+  const hint = mathHintVisible(state);
+  const equation = equationText(fact, done ? fact.answer : "?");
+  // 1～5、6～10 兩排，對齊十格框；0 放在最後一排。
+  const keys = answerPad(fact.level).sort((a, b) => (a || 11) - (b || 11)).map(n => {
+    const missed = state.misses.includes(n);
+    const correct = done && n === fact.answer;
+    return `<button type="button" class="button math-key ${n === 0 ? "zero" : ""} ${correct ? "correct" : ""} ${missed ? "missed" : ""}"
+      data-action="math-answer" data-value="${n}" ${done || missed ? "disabled" : ""}>${n}</button>`;
+  }).join("");
+  const caption = done ? mathCaption(state) : state.misses.length ? "我們一起數一數，再選一次。" : "";
+  const review = fact.level < math.level ? " · 複習" : "";
+  return `<section class="activity">
+    ${activityHeader(mathLevels[fact.level].title, `數學 · 第 ${index + 1} / ${facts.length} 題${review}`, "回數學", "math")}
+    ${stepBar(index + 1, facts.length)}
+    <div class="panel exercise-panel math-panel ${done && state.outcome !== "shown" ? "celebrate" : ""}">
+      <p class="question-text">${mathQuestionSpeech(fact)}</p>
+      ${speakButton(mathQuestionSpeech(fact), "再聽一次題目")}
+      ${!fact.bare || hint ? tenFrame(fact, hint || done) : ""}
+      ${equation ? `<p class="math-equation ${fact.bare ? "big" : ""}">${equation}</p>` : ""}
+      <div class="math-pad">${keys}</div>
+      <p class="game-message" role="status">${caption}</p>
+      ${done
+        ? `<div class="actions">${index + 1 < facts.length ? button("math-next", "下一題", "primary") : button("math-finish", "看成績", "primary")}</div>`
+        : hint ? "" : `<div class="actions skip-row">${button("math-hint", fact.bare ? "畫點點幫忙" : "一起數一數", "soft")}</div>`}
+    </div>
+  </section>`;
+}
+
+function mathDoneView() {
+  const { results, leveledUp, level } = mathResult;
+  const first = results.filter(item => item.outcome === "first").length;
+  const stars = results.map(item =>
+    `<span class="star ${item.outcome === "first" ? "on" : item.outcome === "hint" ? "half" : ""}" aria-hidden="true">★</span>`).join("");
+  const mastery = levelMastery(math, math.level);
+  const next = !leveledUp && math.level === math.unlocked && math.level < mathLevels.length - 1
+    ? `<p class="panel-copy">離下一關：最近 6 題要有 5 題一次答對，現在是 ${mastery.answered} 題裡對 ${mastery.first} 題。</p>` : "";
+  const copy = leveledUp ? `打開第 ${level + 1} 關「${mathLevels[level].title}」！`
+    : first === results.length ? "全部一次就答對！" : `一次就答對 ${first} 題。答錯的題目下次會再出現。`;
+  return `<section class="activity">
+    ${activityHeader(leveledUp ? "升級了！" : "這回合完成！", "數學小遊戲")}
+    <div class="panel exercise-panel compact ${leveledUp ? "celebrate" : ""}">
+      <p class="stars math-stars" aria-label="一次答對 ${first} / ${results.length} 題">${stars}</p>
+      <p class="question-text game-message">${copy}</p>
+      ${next}
+      <div class="actions">${button("math-start", icon("play") + "再玩一回合", "primary")}${button("home", "完成")}</div>
+    </div>
+  </section>`;
+}
+
+function mathPanel() {
+  const levels = mathLevels.slice(0, math.unlocked + 1).map((level, i) => {
+    const mastery = levelMastery(math, i);
+    const trouble = troubleFacts(math, i).map(factLabel);
+    const status = !mastery.answered ? (i < math.unlocked ? "跳過了，還沒玩" : "還沒玩")
+      : i < math.unlocked ? "已過關" : `最近 ${mastery.answered} 題一次答對 ${mastery.first} 題`;
+    return `<li>第 ${i + 1} 關 ${level.title}：${status}${trouble.length ? `；還會錯：<strong>${trouble.join("、")}</strong>` : ""}</li>`;
+  }).join("");
+  const rounds = math.rounds.slice(-5).reverse().map(round =>
+    `<li>${round.date} · 第 ${round.level + 1} 關 · 一次答對 ${round.first} / ${round.total}</li>`).join("");
+  const picker = mathLevels.map((level, i) =>
+    `<button type="button" class="button button-outline filter" data-action="math-set-level" data-value="${i}" aria-pressed="${math.level === i}" aria-label="第 ${i + 1} 關 ${level.title}">${i + 1}</button>`).join("");
+  return `<section class="panel" aria-labelledby="math-title">
+    <h2 id="math-title">數學小遊戲</h2>
+    <p>目前在第 <strong>${math.level + 1}</strong> 關「${mathLevels[math.level].title}」，已打開到第 ${math.unlocked + 1} 關。</p>
+    <ul class="history-list">${levels}</ul>
+    ${rounds ? `<h3>最近回合</h3><ul class="history-list">${rounds}</ul>` : '<p class="panel-copy">還沒有玩過數學小遊戲。</p>'}
+    <p class="panel-copy">「還會錯」的題目會多出現。如果他早就會了，可以直接跳到後面的關卡；覺得太難也可以調回前面。</p>
+    <div class="choices" aria-label="調整數學關卡">${picker}</div>
+  </section>`;
+}
+
 const kindNames = { listen: "聽音", picture: "看圖", contrast: "比一比" };
 
 function gameLine(entry) {
@@ -689,6 +852,7 @@ function progressView() {
     ${challengePanel()}
     ${speechPanel()}
     ${gamesPanel()}
+    ${mathPanel()}
     <section class="panel">
       <h2>近期週末練習</h2>
       ${history ? `<ul class="history-list">${history}</ul>` : '<p class="panel-copy">完成第一次週末練習後，這裡就會顯示紀錄。</p>'}
@@ -699,7 +863,7 @@ function progressView() {
       <p class="panel-copy">換網址或換裝置時用。先在原本的地方按「複製學習紀錄」，再到新的地方貼上並按「匯入」。紀錄不會上傳到網路。</p>
       <div class="actions">${button("export", "複製學習紀錄", "soft")}</div>
       ${exportFallback ? `<label class="transfer-label" for="export-text">無法自動複製，請長按下面的文字全選後複製：</label>
-        <textarea id="export-text" class="transfer-text" readonly rows="4">${escapeHtml(exportProgress(progress))}</textarea>` : ""}
+        <textarea id="export-text" class="transfer-text" readonly rows="4">${escapeHtml(transferText())}</textarea>` : ""}
       <label class="transfer-label" for="import-text">貼上要匯入的紀錄</label>
       <textarea id="import-text" class="transfer-text" rows="4" placeholder="在這裡長按，選「貼上」"></textarea>
       <div class="actions">${button("import", "匯入", "outline")}</div>
@@ -713,6 +877,7 @@ function render() {
     home: homeView, review: reviewView, ready: readyView, learn: learnView,
     summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
     "challenge-intro": challengeIntroView, challenge: challengeView, "challenge-done": challengeDoneView,
+    math: mathHomeView, "math-play": mathQuestionView, "math-done": mathDoneView,
   })[screen]();
 }
 
@@ -966,6 +1131,52 @@ function retryAudio() {
   else listen(question.target);
 }
 
+function startMathRound() {
+  mathPlay = { facts: makeMathRound(math), index: 0, state: null, results: [] };
+  mathPlay.state = startMathQuestion(mathPlay.facts[0]);
+  open("math-play");
+  speak(mathQuestionSpeech(mathPlay.state.fact), 250);
+}
+
+function nextMathQuestion() {
+  mathPlay.index += 1;
+  mathPlay.state = startMathQuestion(mathPlay.facts[mathPlay.index]);
+  open("math-play");
+  speak(mathQuestionSpeech(mathPlay.state.fact), 250);
+}
+
+function answerMathKey(value) {
+  const before = mathPlay.state;
+  const after = answerMath(before, Number(value));
+  if (after === before) return;
+  mathPlay.state = after;
+  if (after.outcome === null) {
+    render();
+    speak("我們一起數一數，再選一次。");
+    return;
+  }
+  recordMath(math, after.fact, after.outcome, today());
+  saveMath();
+  const caption = mathCaption(after);
+  mathPlay.results.push({ key: after.fact.key, level: after.fact.level, outcome: after.outcome });
+  if (after.outcome !== "shown") playChime();
+  speak(caption, after.outcome === "shown" ? 100 : 600);
+  render();
+  focusButton(mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");
+}
+
+function finishMath() {
+  const results = mathPlay.results;
+  mathResult = { results, ...finishMathRound(math, results, today()) };
+  saveMath();
+  mathPlay = null;
+  open("math-done");
+  if (mathResult.leveledUp) {
+    playChime();
+    speak(`升級了！打開第 ${mathResult.level + 1} 關。`, 600);
+  }
+}
+
 const actions = {
   home: () => open("home"),
   progress: () => open("progress"),
@@ -1007,6 +1218,28 @@ const actions = {
     focusButton("toggle-speech");
   },
   challenge: openChallenge,
+  math: () => open("math"),
+  "math-start": startMathRound,
+  "math-level": value => {
+    math.level = Math.min(Number(value), math.unlocked);
+    saveMath();
+    startMathRound();
+  },
+  "math-answer": answerMathKey,
+  "math-hint": () => {
+    mathPlay.state = useMathHint(mathPlay.state);
+    render();
+    speak("我們一起數一數。");
+  },
+  "math-next": nextMathQuestion,
+  "math-finish": finishMath,
+  "math-set-level": value => {
+    math.level = Number(value);
+    math.unlocked = Math.max(math.unlocked, math.level);
+    saveMath();
+    render();
+    focusButton("math-set-level", value);
+  },
   "challenge-start": startChallenge,
   "challenge-grade": gradeChallenge,
   "challenge-hint": () => {
