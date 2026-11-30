@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { existsSync, readFileSync } from "node:fs";
+import { cardBySymbol, createProgress, markLearned, recordGame, skillLevel } from "../dist/learning.js";
+import {
+  makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion,
+} from "../dist/practice.js";
+import { pictureItems, contrastPairs, practiceAssets } from "../dist/practice-content.js";
+
+const day = "2026-11-30";
+const dist = new URL("../dist/", import.meta.url);
+const randoms = [() => 0, () => 0.5, () => 0.999];
+
+function learn(progress, symbols) {
+  for (const symbol of symbols) markLearned(progress, symbol, day);
+  return progress;
+}
+
+test("contrast questions need both sounds and accept a second try as a hint", () => {
+  const p = createProgress();
+  assert.equal(makeQuestion(p, { kind: "contrast", day, random: () => 0 }), null);
+  for (const symbol of ["ㄋ", "ㄌ"]) markLearned(p, symbol, day);
+  const q = makeQuestion(p, { kind: "contrast", day, random: () => 0 });
+  assert.deepEqual(new Set(q.choices), new Set(["ㄋ", "ㄌ"]));
+  assert.ok(q.choices.includes(q.target));
+  const wrong = q.choices.find(symbol => symbol !== q.target);
+  const state = answerQuestion(startQuestion(q), wrong);
+  assert.equal(state.outcome, null);
+  assert.equal(answerQuestion(state, q.target).outcome, "hint");
+});
+
+test("a contrast pair with only one learned side is not offered", () => {
+  const p = learn(createProgress(), ["ㄋ"]);
+  assert.equal(makeQuestion(p, { kind: "contrast", day, random: () => 0 }), null);
+  const availability = practiceAvailability(p, "contrast");
+  assert.equal(availability.ready, false);
+  assert.deepEqual(availability.needs, ["ㄌ"]);
+  assert.deepEqual(availability.pair, ["ㄋ", "ㄌ"]);
+});
+
+test("with two valid targets the next question avoids the previous target", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ"]);
+  for (const kind of ["listen", "picture", "contrast"]) {
+    for (const random of randoms) {
+      const first = makeQuestion(p, { kind, day, random });
+      const next = makeQuestion(p, { kind, day, previousTarget: first.target, random });
+      assert.notEqual(next.target, first.target, kind);
+    }
+  }
+});
+
+test("with a single valid target the same question may repeat", () => {
+  const p = createProgress();
+  p.entries = { ㄈ: {}, ㄅ: {} }; // 只有 ㄈ 有圖
+  const first = makeQuestion(p, { kind: "picture", day, random: () => 0 });
+  assert.equal(first.target, "ㄈ");
+  const next = makeQuestion(p, { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.7 });
+  assert.equal(next.target, "ㄈ");
+});
+
+test("a missed contrast pair comes back first on the next round", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ", "ㄍ", "ㄎ"]);
+  for (const random of randoms) {
+    const q = makeQuestion(p, { kind: "contrast", day, retry: ["ㄎ", "ㄍ"], previousTarget: "ㄍ", random });
+    assert.equal(q.target, "ㄎ");
+    assert.deepEqual(new Set(q.choices), new Set(["ㄍ", "ㄎ"]));
+  }
+});
+
+test("every question uses only learned symbols, without duplicate choices", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ", "ㄍ"]);
+  const learned = Object.keys(p.entries);
+  for (const kind of ["listen", "picture", "contrast"]) {
+    for (const random of randoms) {
+      const q = makeQuestion(p, { kind, day, random });
+      assert.equal(q.kind, kind);
+      assert.ok(learned.includes(q.target), kind);
+      assert.ok(q.choices.every(symbol => learned.includes(symbol)), kind);
+      assert.equal(new Set(q.choices).size, q.choices.length, kind);
+      assert.ok(q.choices.length >= 2 && q.choices.length <= 3, kind);
+      assert.ok(q.choices.includes(q.target), kind);
+      assert.equal(typeof q.prompt.label, "string");
+    }
+  }
+});
+
+test("listen questions keep the existing two-card start", () => {
+  const q = makeQuestion(createProgress(), { kind: "listen", day, random: () => 0 });
+  assert.deepEqual(new Set(q.choices), new Set(["ㄈ", "ㄊ"]));
+  assert.equal(q.prompt.audio, cardBySymbol[q.target].audio);
+});
+
+test("picture questions name the word without revealing the answer symbol", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ", "ㄍ", "ㄎ"]);
+  const seen = new Set();
+  for (let i = 0; i < 6; i++) {
+    const q = makeQuestion(p, { kind: "picture", day, random: () => i / 6 });
+    seen.add(q.target);
+    const item = pictureItems.find(entry => entry.symbol === q.target);
+    assert.equal(q.prompt.label, item.word + "的" + item.focus);
+    assert.equal(q.prompt.image, item.image);
+    assert.equal(q.prompt.audio, undefined, "沒有核對過的整詞錄音前，不拿單音錄音當題目");
+    for (const text of [q.prompt.label, q.prompt.ask, q.prompt.imageAlt, q.prompt.cue]) {
+      assert.ok(text && !text.includes(q.target), text);
+    }
+  }
+  assert.equal(seen.size, 6);
+  const dragon = makeQuestion(learn(createProgress(), ["ㄌ"]), { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.99 });
+  assert.equal(dragon.target, "ㄌ");
+  assert.equal(dragon.prompt.label, "恐龍的龍");
+});
+
+test("picture content matches the cards and ships with the offline cache", () => {
+  const sw = readFileSync(new URL("sw.js", dist), "utf8");
+  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ"]);
+  for (const item of pictureItems) {
+    assert.ok(cardBySymbol[item.symbol]);
+    assert.ok(item.word.includes(item.focus));
+    assert.ok(item.alt.length > 0);
+  }
+  for (const pair of contrastPairs) assert.ok(pair.every(symbol => cardBySymbol[symbol]));
+  for (const file of [...practiceAssets, "practice.js", "practice-content.js"]) {
+    assert.ok(existsSync(new URL(file, dist)), file);
+    assert.ok(sw.includes(`"${file}"`), "sw.js 預載 " + file);
+  }
+});
+
+test("answers only change an unfinished question with a real, untried choice", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ"]);
+  const q = makeQuestion(p, { kind: "contrast", day, random: () => 0 });
+  const wrong = q.choices.find(symbol => symbol !== q.target);
+  const start = startQuestion(q);
+  assert.deepEqual(start, { question: q, misses: [], outcome: null });
+  assert.equal(answerQuestion(start, "ㄅ"), start);
+  const missed = answerQuestion(start, wrong);
+  assert.deepEqual(missed.misses, [wrong]);
+  assert.equal(answerQuestion(missed, wrong), missed);
+  const solved = answerQuestion(start, q.target);
+  assert.equal(solved.outcome, "first");
+  assert.equal(answerQuestion(solved, q.target), solved);
+  assert.equal(answerQuestion(solved, wrong), solved);
+  assert.equal(finishQuestion(solved, "skipped"), solved);
+});
+
+test("finishing a question only accepts shown or skipped", () => {
+  const q = makeQuestion(createProgress(), { kind: "picture", day, random: () => 0 });
+  const start = startQuestion(q);
+  assert.equal(finishQuestion(start, "first"), start);
+  assert.equal(finishQuestion(start, "hint"), start);
+  assert.equal(finishQuestion(start, "shown").outcome, "shown");
+  const skipped = finishQuestion(start, "skipped");
+  assert.equal(skipped.outcome, "skipped");
+  assert.equal(finishQuestion(skipped, "shown"), skipped);
+  assert.equal(answerQuestion(skipped, q.target), skipped);
+});
+
+test("choice games never count as reading aloud on their own", () => {
+  const p = learn(createProgress(), ["ㄋ", "ㄌ"]);
+  for (let i = 0; i < 3; i++) recordGame(p, "ㄋ", "first", day);
+  assert.equal(p.entries["ㄋ"].game.count, 3);
+  assert.equal(skillLevel(p.entries["ㄋ"]), "已練習");
+});
+
+test("availability explains what to learn before a mode opens", () => {
+  const fresh = createProgress();
+  assert.equal(practiceAvailability(fresh, "listen").ready, true);
+  assert.equal(practiceAvailability(fresh, "picture").ready, true);
+  assert.deepEqual(practiceAvailability(fresh, "contrast"), { ready: false, needs: ["ㄋ", "ㄌ"], pair: ["ㄋ", "ㄌ"] });
+  assert.equal(makeQuestion(fresh, { kind: "unknown", day }), null);
+});

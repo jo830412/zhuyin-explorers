@@ -1,8 +1,11 @@
 
 import {
   cards, cardBySymbol, createProgress, today, firstCards, makeReview, newCards,
-  markLearned, recordRecall, skillLevel, recordGame, makeGame,
+  markLearned, recordRecall, skillLevel, recordGame,
 } from "./learning.js";
+import {
+  practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion,
+} from "./practice.js";
 
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
@@ -18,9 +21,8 @@ try {
 }
 
 let screen = "home";
-let game = null;
-let gameMisses = [];
-let gameResult = null;
+// 一題練習的畫面狀態：{ kind, state, cueVisible, audioError, retry }
+let practice = null;
 let filter = "all";
 let progressCard = null;
 let summary = null;
@@ -98,6 +100,10 @@ function homeView() {
       <button class="home-tile" type="button" data-action="play">
         <span class="tile-icon" aria-hidden="true">${icon("sound")}</span>
         <span class="tile-copy"><strong>玩一題</strong><span>聽一聽，找出對的注音。</span></span>
+      </button>
+      <button class="home-tile sun" type="button" data-action="choose">
+        <span class="tile-icon" aria-hidden="true">${icon("grid")}</span>
+        <span class="tile-copy"><strong>選玩法</strong><span>聽音、看圖或比一比。</span></span>
       </button>
       <button class="home-tile mint" type="button" data-action="progress">
         <span class="tile-icon" aria-hidden="true">${icon("book")}</span>
@@ -201,25 +207,92 @@ function summaryView() {
   </section>`;
 }
 
-function playView() {
-  const target = cardBySymbol[game.symbol];
-  const solved = Boolean(gameResult);
-  const caption = solved ? (gameResult === "shown" ? "答案是 " + target.symbol : "找到了！就是 " + target.symbol)
-    : gameMisses.length ? "再聽一次，或看看下面的提示。" : "";
-  const options = game.options.map(symbol => {
-    const missed = gameMisses.includes(symbol);
-    return `<button type="button" class="button game-option ${solved && symbol === game.symbol ? "correct" : ""} ${missed ? "missed" : ""}"
-      data-action="guess" data-value="${symbol}" ${solved || missed ? "disabled" : ""}>${symbol}</button>`;
+function lockedReason(kind, availability) {
+  const needs = availability.needs.join("、");
+  if (kind === "contrast" && availability.pair) {
+    return `週末學會 ${needs} 以後，就能比一比 ${availability.pair.join("／")}。`;
+  }
+  if (kind === "picture" && needs) return `週末學會 ${needs} 以後就能玩。`;
+  return "週末再多學幾個注音就能玩。";
+}
+
+function chooseView() {
+  const tiles = Object.entries(practiceModes).map(([kind, mode]) => {
+    const availability = practiceAvailability(progress, kind);
+    if (availability.ready) {
+      return `<button class="mode-tile" type="button" data-action="mode" data-value="${kind}">
+        <strong>${mode.title}</strong><span>${mode.description}</span></button>`;
+    }
+    return `<div class="mode-tile locked">
+      <strong>${mode.title}</strong><span>${mode.description}</span>
+      <span class="locked-note">${lockedReason(kind, availability)}</span></div>`;
   }).join("");
   return `<section class="activity">
-    ${activityHeader("聽音找注音", "玩一題")}
+    ${activityHeader("選一個玩法", "玩一題")}
+    <div class="mode-list">${tiles}</div>
+    <p class="panel-copy">每次玩一題就可以離開。只有「聽聲音找卡」會記在家長進度的遊戲次數，週末口頭認讀另外記錄。</p>
+  </section>`;
+}
+
+function questionPrompt(question) {
+  const { prompt } = question;
+  if (question.kind === "picture") {
+    return `<figure class="picture-card">
+        <img src="./${prompt.image}" alt="${prompt.imageAlt}" width="240" height="240">
+      </figure>
+      <p class="parent-line">請家長念：<strong>${prompt.word}的「${prompt.focus}」</strong></p>
+      <p class="question-text">${prompt.ask}</p>`;
+  }
+  return `<p class="question-text">${prompt.label}</p>
+    ${button("listen-question", icon("sound") + (question.kind === "contrast" ? "聽聲音" : "播放題目"), "game-speaker")}`;
+}
+
+function questionCue(question) {
+  const { prompt } = question;
+  if (question.kind === "picture") {
+    return `<div class="cue">${button("listen", icon("sound") + prompt.cue, "soft", question.target)}</div>`;
+  }
+  return `<div class="cue"><p class="${question.kind === "listen" ? "cue-word" : "panel-copy"}">${prompt.cue}</p></div>`;
+}
+
+function questionResult(question) {
+  const card = cardBySymbol[question.target];
+  const word = question.kind === "picture" ? `${question.prompt.word}的${question.prompt.focus}` : card.word;
+  const compare = question.kind === "contrast"
+    ? `<div class="actions compare" aria-label="比一比兩個音">${question.prompt.pair.map(symbol => listenButton(symbol, "聽 " + symbol)).join("")}</div>`
+    : "";
+  return `<div class="cue"><p class="cue-word">${word}</p><p class="reading">${card.reading}</p></div>${compare}`;
+}
+
+function questionView() {
+  const { kind, state, cueVisible, audioError } = practice;
+  const question = state.question;
+  const done = state.outcome !== null;
+  const caption = done
+    ? (state.outcome === "shown" ? "答案是 " + question.target : "找到了！就是 " + question.target)
+    : state.misses.length ? (kind === "picture" ? "再想一想，或一起找找看。" : "再聽一次，或一起找找看。") : "";
+  const options = question.choices.map(symbol => {
+    const missed = state.misses.includes(symbol);
+    return `<button type="button" class="button game-option ${done && symbol === question.target ? "correct" : ""} ${missed ? "missed" : ""}"
+      data-action="guess" data-value="${symbol}" ${done || missed ? "disabled" : ""}>${symbol}</button>`;
+  }).join("");
+  const helpers = !done && state.misses.length
+    ? `${cueVisible ? questionCue(question) : ""}
+      <div class="actions">${cueVisible ? "" : button("cue", "一起找找看", "soft")}${button("show-answer", "看看答案")}</div>`
+    : "";
+  return `<section class="activity">
+    ${activityHeader(practiceModes[kind].title, "玩一題")}
     <div class="panel exercise-panel">
-      <p class="question-text">先聽一聽，再點你聽到的注音。</p>
-      ${button("listen-game", icon("sound") + "播放題目", "game-speaker")}
-      <div class="game-options" style="--option-count: ${game.options.length}">${options}</div>
+      ${questionPrompt(question)}
+      ${audioError ? `<div class="audio-error" role="alert">
+        <p>聲音沒有播出來，可以請大人念一次。</p>
+        <div class="actions">${button("retry-audio", "再試一次", "soft")}${button("swap-question", "換一題")}</div>
+      </div>` : ""}
+      <div class="game-options" style="--option-count: ${question.choices.length}">${options}</div>
       <p class="game-message" role="status">${caption}</p>
-      ${!solved && gameMisses.length ? `<p class="cue-word">${target.word}</p>${button("show-answer", "看看答案")}` : ""}
-      ${solved ? `<div class="actions">${button("next-game", "再玩一題", "primary")}${button("home", "完成")}</div>` : ""}
+      ${helpers}
+      ${done ? questionResult(question) + `<div class="actions">${button("next-question", "再玩一題", "primary")}${button("choose", "換玩法")}${button("home", "完成")}</div>`
+        : `<div class="actions skip-row">${button("skip", "跳過這題", "outline")}</div>`}
     </div>
   </section>`;
 }
@@ -274,14 +347,14 @@ function progressView() {
       ${history ? `<ul class="history-list">${history}</ul>` : '<p class="panel-copy">完成第一次週末練習後，這裡就會顯示紀錄。</p>'}
       <p class="panel-copy">${storageError ? "這個瀏覽器目前無法儲存練習進度。" : "練習進度留在這台裝置的瀏覽器內。"}</p>
     </section>
-    <p class="sound-credit">錄音：2017 © 教育部，<a href="https://language.moe.gov.tw/001/Upload/files/SITE_CONTENT/M0001/deploy/index.html" target="_blank" rel="noopener">國語注音符號手冊-開放部件</a>。採 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh_TW" target="_blank" rel="noopener">創用 CC 姓名標示 4.0 國際版</a>授權，音檔原樣使用。</p>
+    <p class="sound-credit">錄音：2017 © 教育部，<a href="https://language.moe.gov.tw/001/Upload/files/SITE_CONTENT/M0001/deploy/index.html" target="_blank" rel="noopener">國語注音符號手冊-開放部件</a>。採 <a href="https://creativecommons.org/licenses/by/4.0/deed.zh_TW" target="_blank" rel="noopener">創用 CC 姓名標示 4.0 國際版</a>授權，音檔原樣使用。看圖找注音的圖片為本站原創繪製。</p>
   </section>`;
 }
 
 function render() {
   app.innerHTML = ({
     home: homeView, review: reviewView, ready: readyView, learn: learnView,
-    summary: summaryView, play: playView, progress: progressView,
+    summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
   })[screen]();
 }
 
@@ -336,49 +409,128 @@ function finish() {
   open("summary");
 }
 
-function startGame(followUp) {
-  game = makeGame(progress, today(), followUp ? game?.symbol : undefined);
-  gameMisses = [];
-  gameResult = null;
+function startPractice(kind, followUp) {
+  const previous = followUp && practice?.kind === kind ? practice : null;
+  const question = makeQuestion(progress, {
+    kind, day: today(), previousTarget: previous?.state.question.target, retry: previous?.retry,
+  });
+  if (!question) {
+    open("choose");
+    return;
+  }
+  practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null };
   open("play");
 }
 
-function guess(symbol) {
-  if (symbol === game.symbol) {
-    finishGame(gameMisses.length ? "hint" : "first");
-    return;
+// 只在題目剛完成時呼叫一次。本階段只有聽音沿用既有遊戲紀錄，看圖與雙音只顯示當題回饋。
+function completePractice() {
+  const { kind, state } = practice;
+  if (kind === "listen") {
+    recordGame(progress, state.question.target, state.outcome, today());
+    save();
   }
-  gameMisses.push(symbol);
+  // 雙音答錯過的那一對，下一題優先再出。
+  practice.retry = kind === "contrast" && state.outcome !== "first" ? state.question.prompt.pair : null;
   render();
-  focusButton("listen-game");
+  focusButton("next-question");
 }
 
-function finishGame(result) {
-  gameResult = result;
-  recordGame(progress, game.symbol, result, today());
-  save();
+function guess(symbol) {
+  const before = practice.state;
+  const after = answerQuestion(before, symbol);
+  if (after === before) return;
+  practice.state = after;
+  if (after.outcome !== null) {
+    completePractice();
+    return;
+  }
   render();
-  focusButton("next-game");
+  focusButton(practice.kind === "picture" ? "cue" : "listen-question");
+}
+
+function showAnswer() {
+  const after = finishQuestion(practice.state, "shown");
+  if (after === practice.state) return;
+  practice.state = after;
+  completePractice();
+}
+
+function skipQuestion() {
+  const after = finishQuestion(practice.state, "skipped");
+  if (after === practice.state) return;
+  practice = null;
+  inform("沒關係，換一個玩法或下次再玩。");
+  open("choose");
+}
+
+function playClip(file, onError) {
+  if (sound) sound.pause();
+  let failed = false;
+  const fail = () => {
+    if (failed) return;
+    failed = true;
+    onError();
+  };
+  sound = new Audio("./assets/audio/" + file);
+  sound.addEventListener("error", fail, { once: true });
+  sound.play().catch(error => {
+    if (error.name !== "AbortError") fail();
+  });
 }
 
 function listen(symbol) {
   const card = cardBySymbol[symbol];
   if (!card) return;
-  if (sound) sound.pause();
-  sound = new Audio("./assets/audio/" + card.audio);
-  sound.play().catch(error => {
-    if (error.name !== "AbortError") inform("發音暫時無法播放，可以請大人念一次。");
-  });
+  if (screen === "play" && practice) {
+    playClip(card.audio, showAudioError);
+    return;
+  }
+  playClip(card.audio, () => inform("發音暫時無法播放，可以請大人念一次。"));
+}
+
+function listenQuestion() {
+  const audio = practice?.state.question.prompt.audio;
+  if (!audio) return;
+  if (practice.audioError) {
+    practice.audioError = false;
+    render();
+  }
+  playClip(audio, showAudioError);
+}
+
+function showAudioError() {
+  if (screen !== "play" || !practice || practice.audioError) return;
+  practice.audioError = true;
+  render();
+  focusButton("retry-audio");
+}
+
+function retryAudio() {
+  practice.audioError = false;
+  const { question } = practice.state;
+  render();
+  if (question.prompt.audio) listenQuestion();
+  else listen(question.target);
 }
 
 const actions = {
   home: () => open("home"),
   progress: () => open("progress"),
   weekend: startWeekend,
-  play: () => startGame(false),
-  "next-game": () => startGame(true),
+  play: () => startPractice("listen", false),
+  choose: () => open("choose"),
+  mode: kind => startPractice(kind, false),
+  "next-question": () => startPractice(practice.kind, true),
+  "swap-question": () => startPractice(practice.kind, true),
+  "retry-audio": retryAudio,
+  skip: skipQuestion,
+  cue: () => {
+    practice.cueVisible = true;
+    render();
+    focusButton(practice.kind === "picture" ? "listen" : "show-answer");
+  },
   listen,
-  "listen-game": () => listen(game.symbol),
+  "listen-question": listenQuestion,
   hint: () => {
     progress.draft.hintVisible = true;
     save();
@@ -396,7 +548,7 @@ const actions = {
   learned,
   finish,
   guess,
-  "show-answer": () => finishGame("shown"),
+  "show-answer": showAnswer,
   filter: value => {
     filter = value;
     progressCard = null;

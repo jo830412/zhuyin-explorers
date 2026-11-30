@@ -1,14 +1,20 @@
 
-const cacheName = "zhuyin-garden-v1";
+const cacheName = "zhuyin-garden-v2";
 const appRoot = new URL("./", self.location.href);
 const index = new URL("index.html", appRoot).href;
 const assets = [
-  "index.html", "style.css", "app.js", "learning.js", "app.webmanifest", "assets/fox.webp",
+  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js",
+  "app.webmanifest", "assets/fox.webp",
   "assets/icon-180.png", "assets/icon-192.png", "assets/icon-512.png",
+  "assets/practice/kite.svg", "assets/practice/rabbit.svg", "assets/practice/milk.svg",
+  "assets/practice/dinosaur.svg", "assets/practice/dog.svg", "assets/practice/tadpole.svg",
+  "assets/practice/license.txt",
   ...Array.from({ length: 37 }, (_, i) => "assets/audio/" + (0x3105 + i).toString(16) + ".wav"),
 ];
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(assets)));
+  // 升級時略過瀏覽器 HTTP 快取，避免新快取裝到舊版的 app.js。
+  event.waitUntil(caches.open(cacheName).then(cache =>
+    cache.addAll(assets.map(asset => new Request(asset, { cache: "reload" })))));
 });
 self.addEventListener("activate", event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys
