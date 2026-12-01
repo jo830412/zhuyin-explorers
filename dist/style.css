@@ -259,9 +259,17 @@ p { line-height: 1.7; }
 .frame-cell.gone::after { content: "✕"; position: relative; color: #b2533f; font-size: 1.6rem; font-weight: 800; }
 .frame-cell.empty.counted::before { border: 3px dashed var(--purple); background: #f4efff; }
 .frame-cell b { position: relative; color: #fff; font-size: 1.35rem; }
+.frame-cell.need::before { border: 3px dashed var(--purple); background: #f4efff; }
+.frame-cell.need b { color: var(--purple-dark); }
+.frame-cell.gone.counted::after { content: none; }
+.frame-cell.gone b { color: #8f3a29; }
+.math-blank { display: inline-block; min-width: 1.5em; padding: 0 .2em; border: 3px dashed var(--purple); border-radius: 14px; color: var(--purple-dark); background: #f6f1ff; line-height: 1.25; }
+.math-blank.filled { border-style: solid; border-color: #a1cbb0; background: #d9efdf; color: #245b3b; }
 .frame-cell.empty b { color: var(--purple-dark); }
 .math-equation { font-size: 1.6rem; font-weight: 800; color: var(--ink); letter-spacing: .04em; }
 .math-equation.big { font-size: clamp(2.6rem, 9vw, 3.6rem); color: var(--purple-dark); }
+.math-result { display: grid; justify-items: center; gap: 8px; }
+.math-result .game-message { margin: 0; }
 .math-pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; width: min(430px, 100%); }
 .math-key { min-width: 0; min-height: 66px; font-size: 1.9rem; padding: 4px; background: #f9f4ff; border-color: #ded0f4; }
 .math-key:not(:disabled):hover { background: var(--lavender); }
@@ -278,4 +286,23 @@ p { line-height: 1.7; }
   .frame-cell b { font-size: 1.1rem; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+/* 週末複習與闖關：寬螢幕時家長評分放在字卡旁邊，按了提示也不會被擠到畫面下面。 */
+@media (min-width: 720px) {
+  .recall-layout { display: grid; grid-template-columns: minmax(0, 1fr) 230px; gap: 17px; align-items: start; }
+  .recall-layout .grades { grid-template-columns: 1fr; }
+  .recall-layout .grades .button { min-height: 58px; }
+}
+@media (max-width: 719px) { .recall-layout { display: grid; gap: 17px; } }
+/* iPad 橫放等比較矮的螢幕：縮小圖片、大字卡與間距，讓選項和下一步都留在畫面內。 */
+@media (min-width: 720px) and (max-height: 860px) {
+  #app { padding-top: 20px; }
+  .activity { gap: 12px; }
+  .activity-head h1 { font-size: 2.1rem; }
+  .panel { padding: 18px 22px; gap: 11px; }
+  .exercise-panel { min-height: 0; }
+  .big-symbol { width: 124px; font-size: 4.9rem; border-radius: 24px; }
+  .picture-card { width: 150px; }
+  .game-option { min-height: 70px; font-size: 2.3rem; }
+  .say-it { padding: 10px 18px; gap: 4px; }
+}
 

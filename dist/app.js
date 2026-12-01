@@ -14,7 +14,7 @@ import {
 import {
   mathStorageKey, mathLevels, mathRoundSize, createMathProgress, validateMath, equationText, mathQuestionSpeech,
   mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
-  recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn,
+  recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn, countedKinds,
 } from "./math.js";
 import { writeAll, readSaved } from "./storage.js";
 
@@ -158,6 +158,20 @@ function open(screenName) {
   render();
   window.scrollTo({ top: 0, behavior: "instant" });
   app.querySelector("h1")?.focus({ preventScroll: true });
+}
+
+// 答完或換題後，把要按的下一步聚焦並捲進畫面（iPad 橫放、手機的畫面比較矮，不用自己往下滑）。
+// 先找題目區裡的按鈕，避免抓到標題列上同名的「直接看成果」。
+function revealButton(action) {
+  const target = app.querySelector(`.exercise-panel [data-action="${action}"], .activity > .actions [data-action="${action}"]`)
+    ?? app.querySelector(`[data-action="${action}"]`);
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest" });
+}
+
+/** 只捲動、不搶焦點：讓家長要按的按鈕留在畫面內（手機或很矮的螢幕）。 */
+function scrollIntoReach(selector) {
+  app.querySelector(selector)?.scrollIntoView({ block: "nearest" });
 }
 
 function focusButton(action, value) {
@@ -486,7 +500,7 @@ function reviewView() {
 
 // 口頭抽查：只顯示大符號等孩子自己念，點提示後就不能記「自己答對」。
 function recallPanels(card, hintVisible, hintAction, gradeAction) {
-  return `<div class="panel exercise-panel">
+  return `<div class="recall-layout"><div class="panel exercise-panel">
       <p class="question-text">這是哪一個注音？</p>
       <div class="big-symbol">${card.symbol}</div>
       ${hintVisible ? cardHint(card) + listenButton(card.symbol, "聽示範") : button(hintAction, "給一點提示", "soft")}
@@ -498,7 +512,7 @@ function recallPanels(card, hintVisible, hintAction, gradeAction) {
         + button(gradeAction, ratings.hint, "soft", "hint")
         + button(gradeAction, ratings.model, "outline", "model")
       }</div>
-    </section>`;
+    </section></div>`;
 }
 
 function challengeMap(done, justPassed = false) {
@@ -699,7 +713,13 @@ function questionResult(question) {
       <p class="panel-copy">念完再聽示範，比比看像不像。</p>
       ${listenButton(card.symbol, "聽示範比比看")}
     </div>`;
-  return `${sayIt}<div class="cue"><p class="cue-word">${word}</p><p class="reading">${reading}</p>${speakButton(word)}</div>${compare}`;
+  return { sayIt, extras: `<div class="cue"><p class="cue-word">${word}</p><p class="reading">${reading}</p>${speakButton(word)}</div>${compare}` };
+}
+
+/** 答完之後要按的下一步：週末練習的小遊戲是「下一題／看今天的成果」，平常是「再玩一題」。 */
+function nextPracticeAction() {
+  if (!practice.round) return "next-question";
+  return practice.round.index + 1 < roundSize ? "round-next" : "round-end";
 }
 
 const praises = ["找到了！", "答對了！", "好厲害！", "你聽得好仔細！"];
@@ -746,9 +766,9 @@ function questionView() {
       <div class="game-options" style="--option-count: ${question.choices.length}">${options}</div>
       <p class="game-message" role="status">${caption}</p>
       ${helpers}
-      ${done ? questionResult(question) + `<div class="actions">${round
-          ? (round.index + 1 < roundSize ? button("round-next", "下一題", "primary") : button("round-end", "看今天的成果", "primary"))
-          : button("next-question", "再玩一題", "primary") + button("choose", "換玩法") + button("home", "完成")}</div>`
+      ${done ? (({ sayIt, extras }) => `${sayIt}<div class="actions next-row">${round
+          ? (round.index + 1 < roundSize ? button("round-next", "下一題", "primary button-large") : button("round-end", "看今天的成果", "primary button-large"))
+          : button("next-question", "再玩一題", "primary button-large") + button("choose", "換玩法") + button("home", "完成")}</div>${extras}`)(questionResult(question))
         : `<div class="actions skip-row">${button("skip", "跳過這題", "outline")}</div>`}
     </div>
   </section>`;
@@ -757,6 +777,16 @@ function questionView() {
 // ---- 數學小遊戲 ----
 
 function frameLabel(fact) {
+  if (fact.type === "missing") {
+    if (fact.op === "add") {
+      return fact.blank === "second"
+        ? `十格框：${fact.a} 個紅點，虛線圈是還要再加的`
+        : `十格框：${fact.b} 個藍點，虛線圈是原本就有的`;
+    }
+    return fact.blank === "second"
+      ? `十格框：剩下 ${fact.result} 個，打叉的是拿走的`
+      : `十格框：剩下 ${fact.result} 個，加上拿走的 ${fact.b} 個`;
+  }
   if (fact.type === "add") return `十格框：${fact.a} 個紅點和 ${fact.b} 個藍點`;
   if (fact.type === "sub") return `十格框：${fact.a} 個點，其中 ${fact.b} 個被拿走`;
   return `十格框：${fact.a} 個點`;
@@ -766,7 +796,7 @@ function frameLabel(fact) {
 function tenFrame(fact, counting) {
   let n = 0;
   const cells = frameCells(fact).map(cell => {
-    const counted = counting && (fact.type === "make10" ? cell === "empty" : cell === "first" || cell === "second");
+    const counted = counting && countedKinds(fact).includes(cell);
     return `<span class="frame-cell ${cell}${counted ? " counted" : ""}">${counted ? `<b>${++n}</b>` : ""}</span>`;
   }).join("");
   return `<div class="ten-frame" role="img" aria-label="${frameLabel(fact)}">${cells}</div>`;
@@ -801,7 +831,7 @@ function mathHomeView() {
       <div class="actions">${button("math-start", icon("play") + "開始玩", "primary button-large")}</div>
     </div>
     <div class="mode-list">${tiles}</div>
-    <p class="panel-copy">最近 6 題裡有 5 題一次就答對，就會打開下一關。已經打開的關卡都可以點進去玩。</p>
+    <p class="panel-copy">一回合裡這一關的題目全部一次答對，就會打開下一關；最近 6 題有 5 題一次答對也可以。已經打開的關卡都可以點進去玩。</p>
   </section>`;
 }
 
@@ -810,7 +840,10 @@ function mathQuestionView() {
   const { fact } = state;
   const done = state.outcome !== null;
   const hint = mathHintVisible(state);
-  const equation = equationText(fact, done ? fact.answer : "?");
+  // 要找的那個數用框框標出來；答完換成答案。
+  const blank = "";
+  const equation = equationText(fact, blank)
+    .replace(blank, `<span class="math-blank ${done ? "filled" : ""}">${done ? fact.answer : "?"}</span>`);
   // 1～5、6～10 兩排，對齊十格框；0 放在最後一排。
   const keys = answerPad(fact.level).sort((a, b) => (a || 11) - (b || 11)).map(n => {
     const missed = state.misses.includes(n);
@@ -828,11 +861,13 @@ function mathQuestionView() {
       ${speakButton(mathQuestionSpeech(fact), "再聽一次題目")}
       ${!fact.bare || hint ? tenFrame(fact, hint || done) : ""}
       ${equation ? `<p class="math-equation ${fact.bare ? "big" : ""}">${equation}</p>` : ""}
+      ${done ? `<div class="math-result">
+        <p class="game-message" role="status">${caption}</p>
+        <div class="actions">${index + 1 < facts.length ? button("math-next", "下一題", "primary button-large") : button("math-finish", "看成績", "primary button-large")}</div>
+      </div>` : ""}
       <div class="math-pad">${keys}</div>
-      <p class="game-message" role="status">${caption}</p>
-      ${done
-        ? `<div class="actions">${index + 1 < facts.length ? button("math-next", "下一題", "primary") : button("math-finish", "看成績", "primary")}</div>`
-        : hint ? "" : `<div class="actions skip-row">${button("math-hint", fact.bare ? "畫點點幫忙" : "一起數一數", "soft")}</div>`}
+      ${done ? "" : `<p class="game-message" role="status">${caption}</p>
+      ${hint ? "" : `<div class="actions skip-row">${button("math-hint", fact.bare ? "畫點點幫忙" : "一起數一數", "soft")}</div>`}`}
     </div>
   </section>`;
 }
@@ -844,7 +879,7 @@ function mathDoneView() {
     `<span class="star ${item.outcome === "first" ? "on" : item.outcome === "hint" ? "half" : ""}" aria-hidden="true">★</span>`).join("");
   const mastery = levelMastery(math, math.level);
   const next = !leveledUp && math.level === math.unlocked && math.level < mathLevels.length - 1
-    ? `<p class="panel-copy">離下一關：最近 6 題要有 5 題一次答對，現在是 ${mastery.answered} 題裡對 ${mastery.first} 題。</p>` : "";
+    ? `<p class="panel-copy">再玩一回合，這一關的題目全部一次答對，就會打開下一關。（最近 6 題有 5 題一次答對也可以，現在是 ${mastery.answered} 題裡對 ${mastery.first} 題。）</p>` : "";
   const copy = leveledUp ? `打開第 ${level + 1} 關「${mathLevels[level].title}」！`
     : first === results.length ? "全部一次就答對！" : `一次就答對 ${first} 題。答錯的題目下次會再出現。`;
   return `<section class="activity">
@@ -1050,6 +1085,7 @@ function beginLearning() {
   draft.phase = "learn";
   save();
   open("learn");
+  scrollIntoReach('[data-action="learned"]');
 }
 
 function learned() {
@@ -1060,6 +1096,7 @@ function learned() {
   if (draft.learned.length === draft.learnQueue.length) return finish();
   save();
   open("learn");
+  scrollIntoReach('[data-action="learned"]');
 }
 
 function finish() {
@@ -1151,7 +1188,7 @@ function completePractice() {
   // 雙音答錯過的那一對，下一題優先再出。
   practice.retry = kind === "contrast" && state.outcome !== "first" ? state.question.prompt.pair : null;
   render();
-  focusButton("next-question");
+  revealButton(nextPracticeAction());
 }
 
 function guess(symbol) {
@@ -1164,6 +1201,8 @@ function guess(symbol) {
     return;
   }
   render();
+  // 答錯後出現「一起找找看／看看答案」，畫面矮時先捲到看得到它們。
+  app.querySelector('.exercise-panel [data-action="show-answer"]')?.scrollIntoView({ block: "nearest" });
   focusButton(practice.kind === "picture" ? "cue" : "listen-question");
 }
 
@@ -1268,7 +1307,7 @@ function answerMathKey(value) {
   if (after.outcome !== "shown") playChime();
   speak(caption, after.outcome === "shown" ? 100 : 600);
   render();
-  focusButton(mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");
+  revealButton(mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");
 }
 
 function finishMath() {
@@ -1310,6 +1349,7 @@ const actions = {
     save();
     render();
     focusButton("listen");
+    scrollIntoReach('[data-value="model"]');
   },
   grade,
   speak: text => {
@@ -1353,6 +1393,7 @@ const actions = {
     save();
     render();
     focusButton("listen");
+    scrollIntoReach('[data-value="model"]');
   },
   count: n => {
     progress.draft.count = Number(n);

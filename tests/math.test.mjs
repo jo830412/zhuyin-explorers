@@ -4,6 +4,7 @@ import {
   mathLevels, createMathProgress, normalizeMath, levelFacts, equationText, mathQuestionSpeech, mathAnswerSpeech,
   frameCells, answerPad, pickFact, makeMathRound, startMathQuestion, answerMath, recordMath, levelMastery,
   finishMathRound, troubleFacts, mathRoundSize, useMathHint, mathHintVisible, factLabel, mathFromTransfer,
+  countedKinds,
 } from "../dist/math.js";
 import { createProgress, exportProgress, parseProgress } from "../dist/learning.js";
 
@@ -140,4 +141,80 @@ test("math travels with the zhuyin records when moving devices", () => {
   assert.equal(mathFromTransfer("亂打"), null);
   assert.equal(factLabel("7-3"), "7 − 3");
   assert.equal(factLabel("count:6"), "數 6 個");
+});
+
+test("a round with every question of the level right the first time opens the next level at once", () => {
+  const day = "2026-12-01";
+  for (const level of [0, 1, 4]) {
+    const math = createMathProgress();
+    math.level = math.unlocked = level;
+    const round = makeMathRound(math);
+    const results = round.map(fact => {
+      const outcome = fact.level === level ? "first" : "shown"; // 複習題答錯不影響這一關過關
+      recordMath(math, fact, outcome, day);
+      return { key: fact.key, level: fact.level, outcome };
+    });
+    assert.deepEqual(finishMathRound(math, results, day), { leveledUp: true, level: level + 1 }, `第 ${level + 1} 關一回合全對就過關`);
+  }
+  const math = createMathProgress();
+  const round = makeMathRound(math);
+  const results = round.map((fact, i) => {
+    const outcome = i === 2 ? "hint" : "first";
+    recordMath(math, fact, outcome, day);
+    return { key: fact.key, level: fact.level, outcome };
+  });
+  assert.equal(finishMathRound(math, results, day).leveledUp, false, "有一題要提示，還不算全對");
+});
+
+test("the fill-in level hides one number of a sum or difference within 10", () => {
+  const level = mathLevels.findIndex(item => item.id === "missing");
+  assert.equal(level, mathLevels.length - 1, "填空算式接在最後");
+  assert.equal(level, mathLevels.findIndex(item => item.id === "equation") + 1);
+  const facts = levelFacts(level);
+  assert.equal(facts.length, 180);
+  const forms = new Set(facts.map(fact => fact.op + ":" + fact.blank));
+  assert.deepEqual(forms, new Set(["add:first", "add:second", "sub:first", "sub:second"]));
+  for (const fact of facts) {
+    assert.ok(fact.bare, "只看算式，答錯或按提示才畫點點");
+    assert.ok(fact.a >= 1 && fact.b >= 1 && fact.a <= 10, fact.key);
+    assert.ok(fact.result >= 1 && fact.result <= 10, fact.key);
+    assert.equal(fact.op === "add" ? fact.a + fact.b : fact.a - fact.b, fact.result, fact.key);
+    assert.equal(fact.answer, fact.blank === "first" ? fact.a : fact.b, fact.key);
+  }
+  const find = key => facts.find(fact => fact.key === key);
+  assert.equal(equationText(find("3+?=7")), "3 + ? = 7");
+  assert.equal(equationText(find("?+4=7")), "? + 4 = 7");
+  assert.equal(equationText(find("9-?=5"), 4), "9 − 4 = 5");
+  assert.equal(equationText(find("?-2=5"), 7), "7 − 2 = 5");
+  assert.equal(mathQuestionSpeech(find("3+?=7")), "3 加多少，等於 7？");
+  assert.equal(mathQuestionSpeech(find("?-2=5")), "多少減 2，等於 5？");
+  assert.equal(mathAnswerSpeech(find("?-2=5")), "7 減 2，等於 5。");
+  assert.equal(factLabel("?+4=7"), "? + 4 = 7");
+  assert.equal(factLabel("9-?=5"), "9 − ? = 5");
+  assert.equal(answerMath(startMathQuestion(find("9-?=5")), 4).outcome, "first");
+});
+
+test("on every level the counting hint counts exactly the answer", () => {
+  mathLevels.forEach((_, level) => {
+    for (const fact of levelFacts(level)) {
+      const kinds = countedKinds(fact);
+      const counted = frameCells(fact).filter(cell => kinds.includes(cell)).length;
+      assert.equal(counted, fact.answer, `${fact.key} 數出來是 ${counted}`);
+    }
+  });
+});
+
+test("the equation level now opens the fill-in level", () => {
+  const math = createMathProgress();
+  const level = mathLevels.findIndex(item => item.id === "equation");
+  math.level = math.unlocked = level;
+  const round = makeMathRound(math);
+  const results = round.map(fact => {
+    recordMath(math, fact, "first", "2026-12-01");
+    return { key: fact.key, level: fact.level, outcome: "first" };
+  });
+  assert.deepEqual(finishMathRound(math, results, "2026-12-01"), { leveledUp: true, level: level + 1 });
+  const last = createMathProgress();
+  last.level = last.unlocked = mathLevels.length - 1;
+  assert.equal(finishMathRound(last, results, "2026-12-01").leveledUp, false, "最後一關沒有下一關");
 });
