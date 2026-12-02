@@ -64,11 +64,17 @@ let memoryPlay = null;
 let memoryTimer;
 let shopPlay = null;
 
+function hideNotice() {
+  clearTimeout(noticeTimer);
+  noticeTimer = null;
+  notice.hidden = true;
+}
+
 function inform(message, persistent = false) {
   clearTimeout(noticeTimer);
   notice.textContent = message;
   notice.hidden = false;
-  if (!persistent) noticeTimer = setTimeout(() => { notice.hidden = true; }, 4500);
+  noticeTimer = persistent ? null : setTimeout(hideNotice, 4500);
 }
 
 const saveFailed = "這個瀏覽器目前無法儲存。這次的練習暫時只保留在畫面上，可以到「家長進度」按「複製學習紀錄」先備份。";
@@ -162,6 +168,7 @@ function speakButton(text, label = "聽例詞") {
 }
 
 function open(screenName) {
+  if (screenName !== screen && noticeTimer) hideNotice();
   screen = screenName;
   if (sound) sound.pause();
   stopSpeech();
@@ -852,17 +859,17 @@ function huntBody(question, cueVisible, done, caption) {
 
 // 描注音：淺色的字當底，孩子用手指描；描得夠完整就完成。筆順不檢查，請照課本教。
 const traceGoal = 0.82;
+const traceSpillLimit = 0.3;
+const traceInkWidth = 0.075;
 
 function traceBody(question, done, caption) {
-  const { coverage } = practice.trace;
   const symbol = question.target;
   return `<p class="question-text">用手指照著淺色的「${symbol}」描一遍。</p>
-    <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}</div>
+    <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}${done ? "" : button("trace-clear", "擦掉重寫", "soft")}</div>
     <div class="trace-pad ${done ? "done" : ""}"><canvas class="trace-canvas" role="img" aria-label="描寫 ${symbol} 的地方"></canvas></div>
-    <progress class="trace-meter" max="100" value="${done ? 100 : Math.round(Math.min(1, coverage / traceGoal) * 100)}" aria-label="描了多少"></progress>
+    <progress class="trace-meter" max="100" value="${done ? 100 : practice.trace.meter}" aria-label="描了多少"></progress>
     <p class="game-message trace-message" role="status">${done ? caption : practice.trace.message ?? ""}</p>
-    ${done ? "" : `<div class="actions">${button("trace-clear", "擦掉重寫", "soft")}</div>
-    <p class="panel-copy">筆順請照課本或老師教的順序；這裡只看有沒有把整個字描完整。</p>`}`;
+    ${done ? "" : `<p class="panel-copy">筆順請照課本或老師教的順序；這裡只看有沒有把整個字描完整。</p>`}`;
 }
 
 function glyphBox(ctx, symbol, size) {
@@ -908,7 +915,7 @@ function drawInk(ctx, strokes, size, width, color) {
   ctx.restore();
 }
 
-// 用低解析度的畫布算三張遮罩：字、字加寬一圈（手指比較粗）、孩子畫到的地方。
+// 覆蓋率用略寬的筆跡計算，畫到字外的比例仍用畫面上的筆跡。
 function traceMasks(symbol, strokes) {
   const size = 96;
   const canvas = document.createElement("canvas");
@@ -925,8 +932,10 @@ function traceMasks(symbol, strokes) {
   const guide = read();
   drawGlyph(ctx, symbol, size, "#000", size * 0.16);
   const allowed = read();
-  drawInk(ctx, strokes, size, size * 0.075, "#000");
-  return { guide, allowed, ink: read() };
+  drawInk(ctx, strokes, size, size * traceInkWidth, "#000");
+  const ink = read();
+  drawInk(ctx, strokes, size, size * 0.125, "#000");
+  return { guide, allowed, ink, coverageInk: read() };
 }
 
 function mountTrace() {
@@ -941,7 +950,7 @@ function mountTrace() {
   const paint = () => {
     ctx.clearRect(0, 0, size, size);
     drawGlyph(ctx, symbol, size, "#e3dbef", size * 0.025);
-    drawInk(ctx, practice.trace.strokes, size, size * 0.075, practice.state.outcome ? "#4f9a6a" : "#6139ac");
+    drawInk(ctx, practice.trace.strokes, size, size * traceInkWidth, practice.state.outcome ? "#4f9a6a" : "#6139ac");
   };
   paint();
   if (practice.state.outcome !== null) return;
@@ -975,19 +984,20 @@ function mountTrace() {
 
 function checkTrace() {
   const { question } = practice.state;
-  const score = traceScore(traceMasks(question.target, practice.trace.strokes), { cover: traceGoal });
-  practice.trace.coverage = score.coverage;
+  const score = traceScore(traceMasks(question.target, practice.trace.strokes), { cover: traceGoal, spill: traceSpillLimit });
   if (score.passed) {
     practice.state = solveQuestion(practice.state);
     completePractice();
     return;
   }
-  practice.trace.message = score.outside > 0.3
+  const tooFarOutside = score.outside > traceSpillLimit;
+  practice.trace.message = tooFarOutside
     ? "有些地方描到外面了，按「擦掉重寫」再試一次。"
     : "很好，繼續把整個字描完！";
-  // 塗到外面太多時進度條不會滿，免得看起來像完成了。
+  // 過關才顯示滿格，畫到外面太多時留出更明顯的差距。
+  practice.trace.meter = Math.min(tooFarOutside ? 90 : 99, Math.round(100 * score.coverage / traceGoal));
   const meter = app.querySelector(".trace-meter");
-  if (meter) meter.value = Math.round(Math.min(score.outside > 0.3 ? 0.9 : 1, score.coverage / traceGoal) * 100);
+  if (meter) meter.value = practice.trace.meter;
   const message = app.querySelector(".trace-message");
   if (message) message.textContent = practice.trace.message;
 }
@@ -1211,11 +1221,14 @@ function mathQuestionView() {
   return `<section class="activity">
     ${activityHeader(title, `數學 · 第 ${index + 1} / ${facts.length} 題${review}`, "回數學", "math")}
     ${stepBar(index + 1, facts.length, "題")}
-    <div class="panel exercise-panel math-panel ${fact.story ? "story-panel" : ""} ${done && state.outcome !== "shown" ? "celebrate" : ""}">
+    <div class="panel exercise-panel math-panel ${fact.story ? "story-panel" : ""} ${ready ? "split" : ""} ${done && state.outcome !== "shown" ? "celebrate" : ""}">
+      <div class="math-side math-question">
       <p class="question-text">${mathQuestionSpeech(fact)}</p>
       ${speakButton(mathQuestionSpeech(fact), "再聽一次題目")}
       ${fact.story ? storyPlate(state, hint || done) : !fact.bare || hint ? tenFrame(fact, hint || done) : ""}
       ${equation && (!fact.story || done) ? `<p class="math-equation ${fact.bare ? "big" : ""}">${equation}</p>` : ""}
+      </div>
+      <div class="math-side math-answer">
       ${done ? `<div class="math-result">
         <p class="game-message" role="status">${caption}</p>
         <div class="actions">${index + 1 < facts.length ? button("math-next", "下一題", "primary button-large") : button("math-finish", "看成績", "primary button-large")}</div>
@@ -1223,6 +1236,7 @@ function mathQuestionView() {
       ${ready ? `<div class="math-pad">${keys}</div>` : ""}
       ${ready && !done ? `<p class="game-message" role="status">${caption}</p>` : ""}
       ${hint || done || !ready ? "" : `<div class="actions skip-row">${button("math-hint", fact.bare ? "畫點點幫忙" : "一起數一數", "soft")}</div>`}
+      </div>
     </div>
   </section>`;
 }
@@ -1599,7 +1613,7 @@ function startPractice(kind, followUp) {
     return;
   }
   practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
-  if (kind === "trace") practice.trace = { strokes: [], coverage: 0, message: null, cleared: 0 };
+  if (kind === "trace") practice.trace = { strokes: [], meter: 0, message: null, cleared: 0 };
   open("play");
   announceQuestion();
 }
@@ -1681,8 +1695,8 @@ function skipQuestion() {
     return;
   }
   practice = null;
-  inform("沒關係，換一個玩法或下次再玩。");
   open("choose");
+  inform("沒關係，換一個玩法或下次再玩。");
 }
 
 function playClip(file, onError) {
@@ -1800,7 +1814,7 @@ const actions = {
     completePractice();
   },
   "trace-clear": () => {
-    practice.trace = { strokes: [], coverage: 0, message: null, cleared: practice.trace.cleared + 1 };
+    practice.trace = { strokes: [], meter: 0, message: null, cleared: practice.trace.cleared + 1 };
     render();
   },
   "next-question": () => startPractice(practice.kind, true),
@@ -1815,6 +1829,8 @@ const actions = {
     practice.cueVisible = true;
     render();
     focusButton(["picture", "blend"].includes(practice.kind) ? "listen" : practice.kind === "hunt" ? "hunt-found" : "show-answer");
+    // 提示出現後畫面變高：把「看看答案」（尋寶是「找到了」）捲進畫面。
+    scrollIntoReach(`.exercise-panel [data-action="${practice.kind === "hunt" ? "hunt-found" : "show-answer"}"]`);
   },
   listen,
   "listen-question": listenQuestion,

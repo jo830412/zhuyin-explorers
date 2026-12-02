@@ -448,3 +448,12 @@ p { line-height: 1.7; }
   .shop-panel { grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); align-items: center; justify-items: stretch; }
   .shop-panel .shop-item { gap: 8px; }
 }
+
+/* 數學題：窄螢幕上下排；iPad 橫放等矮寬螢幕改成左邊題目、右邊數字鍵，提示和數字鍵都不用往下滑。 */
+.math-side { display: contents; }
+@media (min-width: 720px) and (max-height: 860px) {
+  .math-panel.split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; column-gap: 26px; }
+  .math-panel.split .math-side { display: grid; justify-items: center; align-content: center; gap: 11px; width: 100%; }
+  .bubble-sky { gap: 10px 22px; padding: 10px; }
+  .game-option.bubble { width: 96px; }
+}

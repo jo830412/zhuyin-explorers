@@ -140,6 +140,20 @@ test("tracing passes when most of the letter is covered without wandering off", 
   assert.equal(traceScore({ guide, allowed, ink: [1, 1, 0, 0, 0, 0, 0, 0, 0, 0] }).passed, false);
 });
 
+test("tracing gives coverage tolerance to a centered stroke without excusing ink outside", () => {
+  const guide = [1, 1, 1, 1, 1, 0, 0, 0, 0, 0];
+  const allowed = [1, 1, 1, 1, 1, 1, 1, 0, 0, 0];
+  const ink = [0, 1, 1, 1, 0, 0, 0, 0, 0, 0];
+  const coverageInk = [1, 1, 1, 1, 1, 1, 1, 1, 0, 0];
+  const centered = traceScore({ guide, allowed, ink, coverageInk }, { cover: 0.82 });
+  assert.deepEqual(centered, { coverage: 1, outside: 0, passed: true });
+
+  const spilled = traceScore({
+    guide, allowed, coverageInk, ink: [0, 1, 1, 1, 0, 0, 0, 1, 1, 0],
+  }, { cover: 0.82 });
+  assert.deepEqual(spilled, { coverage: 1, outside: 0.4, passed: false });
+});
+
 test("tracing works with any learned sound", () => {
   const q = makeQuestion(learned(["ㄅ"]), { kind: "trace", day, random: () => 0 });
   assert.equal(q.target, "ㄅ");

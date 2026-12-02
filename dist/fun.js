@@ -48,11 +48,12 @@ export function memoryResults(state) {
 // ---- 描注音 ----
 
 /**
- * 判斷描得好不好。三個陣列一樣長，每格是 0 或 1：
- * guide 是字本身，allowed 是字加寬一圈（手指比較粗），ink 是孩子畫到的地方。
+ * 判斷描得好不好。遮罩陣列都一樣長，每格是 0 或 1：
+ * guide 是字本身，allowed 是字加寬一圈，ink 是實際筆跡。
+ * coverageInk 可以比實際筆跡略寬，讓沿著粗底字中央描也算覆蓋。
  * coverage：字被描到的比例；outside：畫到字外面的比例。
  */
-export function traceScore({ guide, allowed, ink }, { cover = 0.6, spill = 0.3 } = {}) {
+export function traceScore({ guide, allowed, ink, coverageInk = ink }, { cover = 0.6, spill = 0.3 } = {}) {
   let guideCount = 0;
   let covered = 0;
   let inkCount = 0;
@@ -60,7 +61,7 @@ export function traceScore({ guide, allowed, ink }, { cover = 0.6, spill = 0.3 }
   for (let i = 0; i < guide.length; i += 1) {
     if (guide[i]) {
       guideCount += 1;
-      if (ink[i]) covered += 1;
+      if (coverageInk[i]) covered += 1;
     }
     if (ink[i]) {
       inkCount += 1;
