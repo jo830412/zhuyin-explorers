@@ -1,10 +1,12 @@
 import { cardBySymbol, skillLevel, newCards } from "./learning.js";
-import { pictureItems, contrastPairs } from "./practice-content.js";
+import { pictureItems, contrastPairs, blendItems, toneGroups } from "./practice-content.js";
 
 export const practiceModes = {
   listen: { title: "聽聲音找卡", description: "點喇叭聽一個音，找出對的注音。" },
   picture: { title: "看圖找注音", description: "看圖說說看，找出字開頭的注音。大人陪著念題目。" },
   contrast: { title: "雙音比一比", description: "兩個很像的音，聽聽看是哪一個。" },
+  blend: { title: "拼注音", description: "看圖聽詞，把聽到的音一個一個拼起來。" },
+  tone: { title: "聽一聽聲調", description: "聽一個字，找出它是第幾聲。" },
 };
 
 const finishable = ["shown", "skipped"];
@@ -128,17 +130,76 @@ function contrastQuestion(progress, { day, previousTarget, retry, random }) {
   };
 }
 
-const builders = { listen: listenQuestion, picture: pictureQuestion, contrast: contrastQuestion };
+const toneMarks = ["", "ˊ", "ˇ", "ˋ"];
+export const blendsToUnlockTones = 3;
+
+function knownParts(entries, parts) {
+  return [...parts].every(symbol => entries[symbol]);
+}
+
+function blendQuestion(progress, { day, previousTarget, previousReading, random }) {
+  const learned = learnedSymbols(progress);
+  const items = blendItems.filter(item => knownParts(progress.entries, item.parts));
+  if (!items.length) return null;
+  const choices = items.filter(item => previousReading ? item.reading !== previousReading : item.parts[0] !== previousTarget);
+  const item = weightedPick(choices.length ? choices : items,
+    candidate => focusWeight(progress, candidate.parts[0], day), random);
+  const { word, focus, reading, image, alt, parts } = item;
+  const steps = parts.map((target, index) => {
+    const sameRole = learned.filter(symbol => /[ㄅ-ㄙ]/u.test(symbol) === (index === 0));
+    const pool = sameRole.some(symbol => symbol !== target) ? sameRole : learned;
+    return { target, choices: withDistractors(target, pool, random) };
+  });
+  return {
+    kind: "blend", target: parts[0], steps,
+    prompt: { word, focus, reading, image, imageAlt: alt, speech: `${word}的${focus}。先聽，再把注音拼起來。` },
+  };
+}
+
+export function independentBlends(progress) {
+  return Object.values(progress.entries).reduce((count, entry) => count + (entry.practice?.blend?.first ?? 0), 0);
+}
+
+function toneQuestion(progress, { previousReading, random }) {
+  if (independentBlends(progress) < blendsToUnlockTones) return null;
+  const options = toneGroups.filter(group => knownParts(progress.entries, group.parts)).flatMap(group =>
+    group.words.map((word, index) => ({
+      target: group.parts[0], answer: String(index + 1), parts: group.parts,
+      reading: group.parts + toneMarks[index], word,
+    })));
+  if (!options.length) return null;
+  const alternatives = options.filter(option => option.reading !== previousReading);
+  const { target, answer, ...prompt } = pick(alternatives.length ? alternatives : options, random);
+  return { kind: "tone", target, answer, choices: ["1", "2", "3", "4"], prompt: { ...prompt, speech: prompt.word } };
+}
+
+const builders = {
+  listen: listenQuestion, picture: pictureQuestion, contrast: contrastQuestion,
+  blend: blendQuestion, tone: toneQuestion,
+};
 
 /**
  * 出一題。回傳 { kind, target, choices, prompt }，素材或已學符號不足時回傳 null。
- * options: { kind, day, previousTarget?, retry?, random? }
+ * options: { kind, day, previousTarget?, previousReading?, retry?, random? }
  * retry 是上一題答錯過的雙音組，下一回合優先再出。
  */
 export function makeQuestion(progress, options = {}) {
   const build = builders[options.kind];
   if (!build) return null;
   return build(progress, { ...options, random: options.random ?? Math.random });
+}
+
+const weekendModes = ["listen", "picture", "contrast"];
+export const weekendGameCount = weekendModes.length;
+
+export function weekendQuestion(progress, index, options) {
+  const order = weekendModes.map((_, offset) => weekendModes[(index + offset) % weekendGameCount]);
+  if (index === weekendGameCount - 1) order.unshift("blend");
+  for (const kind of order) {
+    const question = makeQuestion(progress, { ...options, kind });
+    if (question) return question;
+  }
+  return null;
 }
 
 /** 說明某個玩法現在能不能玩；不能玩時列出還要學哪些音。 */
@@ -159,20 +220,37 @@ export function practiceAvailability(progress, kind) {
     const needs = pictureItems.map(item => item.symbol).filter(symbol => !learned.includes(symbol)).slice(0, 1);
     return { ready: false, needs };
   }
+  if (kind === "blend" || kind === "tone") {
+    const groups = kind === "blend" ? blendItems : toneGroups;
+    const upcoming = newCards(progress, Infinity);
+    const earliest = groups.map(group => [...group.parts].filter(symbol => !learned.includes(symbol)))
+      .sort((a, b) => Math.max(...a.map(symbol => upcoming.indexOf(symbol))) - Math.max(...b.map(symbol => upcoming.indexOf(symbol))));
+    return {
+      ready: false, needs: earliest[0],
+      ...(kind === "tone" ? { blendsLeft: Math.max(0, blendsToUnlockTones - independentBlends(progress)) } : {}),
+    };
+  }
   return { ready: false, needs: [] };
 }
 
 export function startQuestion(question) {
-  return { question, misses: [], outcome: null };
+  return { question, misses: [], outcome: null, ...(question.steps ? { step: 0, helped: false } : {}) };
 }
 
 /** 選一個答案。只有尚未完成、題目裡有、還沒選錯過的選項會改變狀態。 */
 export function answerQuestion(state, choice) {
   if (!state || state.outcome !== null) return state;
   const { question, misses } = state;
-  if (!question.choices.includes(choice) || misses.includes(choice)) return state;
-  if (choice === question.target) return { ...state, outcome: misses.length ? "hint" : "first" };
-  return { ...state, misses: [...misses, choice] };
+  const part = question.steps?.[state.step];
+  const choices = part?.choices ?? question.choices;
+  const target = part?.target ?? question.answer ?? question.target;
+  if (!choices.includes(choice) || misses.includes(choice)) return state;
+  if (choice !== target) return { ...state, misses: [...misses, choice] };
+  const helped = Boolean(state.helped || misses.length);
+  if (part && state.step < question.steps.length - 1) {
+    return { ...state, step: state.step + 1, misses: [], helped };
+  }
+  return { ...state, outcome: helped ? "hint" : "first" };
 }
 
 /** 結束一題：shown 顯示答案，skipped 跳過（不算答錯）。 */

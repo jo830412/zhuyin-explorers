@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { existsSync, readFileSync } from "node:fs";
-import { cardBySymbol, createProgress, markLearned, recordGame, skillLevel, newCards } from "../dist/learning.js";
+import { cardBySymbol, createProgress, markLearned, recordGame, recordPractice, skillLevel, newCards } from "../dist/learning.js";
 import {
-  makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion,
+  makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, weekendQuestion,
 } from "../dist/practice.js";
 import { pictureItems, contrastPairs, practiceAssets } from "../dist/practice-content.js";
 
@@ -51,7 +51,7 @@ test("with two valid targets the next question avoids the previous target", () =
 
 test("with a single valid target the same question may repeat", () => {
   const p = createProgress();
-  p.entries = { ㄈ: {}, ㄓ: {} }; // 只有 ㄈ 有圖（ㄓ 還沒有看圖題）
+  p.entries = { ㄈ: {}, ㄦ: {} }; // 只有 ㄈ 有圖（ㄦ 還沒有看圖題）
   const first = makeQuestion(p, { kind: "picture", day, random: () => 0 });
   assert.equal(first.target, "ㄈ");
   const next = makeQuestion(p, { kind: "picture", day, previousTarget: "ㄈ", random: () => 0.7 });
@@ -112,7 +112,7 @@ test("picture questions name the word without revealing the answer symbol", () =
 
 test("picture content matches the cards and ships with the offline cache", () => {
   const sw = readFileSync(new URL("sw.js", dist), "utf8");
-  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄅ", "ㄆ", "ㄇ", "ㄉ", "ㄏ", "ㄐ", "ㄑ", "ㄒ"]);
+  assert.deepEqual(pictureItems.map(item => item.symbol), ["ㄈ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄅ", "ㄆ", "ㄇ", "ㄉ", "ㄏ", "ㄐ", "ㄑ", "ㄒ", "ㄓ", "ㄔ", "ㄕ", "ㄖ"]);
   for (const item of pictureItems) {
     assert.ok(cardBySymbol[item.symbol]);
     assert.ok(item.word.includes(item.focus));
@@ -241,4 +241,60 @@ test("the picture question carries its sound position from the content to the sp
   assert.equal(q.target, "ㄒ");
   assert.equal(q.prompt.position, "開頭");
   assert.equal(q.prompt.label, "西瓜的西");
+});
+
+test("the next four cards teach a sound and supply a local picture", () => {
+  for (const symbol of ["ㄓ", "ㄔ", "ㄕ", "ㄖ"]) {
+    const item = pictureItems.find(item => item.symbol === symbol);
+    assert.ok(item, symbol);
+    assert.ok(cardBySymbol[symbol].tip);
+    assert.equal(item.reading[0], symbol);
+    assert.ok(existsSync(new URL(item.image, dist)));
+  }
+});
+
+test("blending needs all the parts, and lets the child put them together in order", () => {
+  const p = learn(createProgress(), ["ㄇ"]);
+  assert.equal(practiceAvailability(p, "blend").ready, false);
+  learn(p, ["ㄚ"]);
+  const q = makeQuestion(p, { kind: "blend", day, random: () => 0 });
+  assert.equal(q.prompt.word, "媽媽");
+  assert.deepEqual(q.steps.map(step => step.target), ["ㄇ", "ㄚ"]);
+  for (const step of q.steps) {
+    assert.ok(step.choices.includes(step.target));
+    assert.ok(step.choices.every(choice => p.entries[choice]));
+  }
+  const beginning = startQuestion(q);
+  const wrong = q.steps[0].choices.find(choice => choice !== "ㄇ");
+  const afterWrong = answerQuestion(beginning, wrong);
+  const next = answerQuestion(afterWrong, "ㄇ");
+  assert.equal(next.step, 1);
+  assert.equal(next.outcome, null);
+  assert.equal(answerQuestion(next, "ㄚ").outcome, "hint");
+  assert.equal(answerQuestion(answerQuestion(beginning, "ㄇ"), "ㄚ").outcome, "first");
+});
+
+test("tone practice opens once three blends are solved independently", () => {
+  const p = learn(createProgress(), ["ㄇ", "ㄚ"]);
+  assert.equal(practiceAvailability(p, "tone").ready, false);
+  for (const outcome of ["first", "hint", "first"]) recordPractice(p, { kind: "blend", target: "ㄇ", outcome, day });
+  assert.equal(practiceAvailability(p, "tone").ready, false);
+  recordPractice(p, { kind: "blend", target: "ㄇ", outcome: "first", day });
+  const tones = new Set(randoms.concat([() => 0.25]).map(random => {
+    const q = makeQuestion(p, { kind: "tone", day, random });
+    assert.equal(q.target, "ㄇ");
+    assert.deepEqual(q.choices, ["1", "2", "3", "4"]);
+    assert.equal(answerQuestion(startQuestion(q), q.answer).outcome, "first");
+    assert.match(q.prompt.reading, /^ㄇㄚ[ˊˇˋ]?$/);
+    return q.answer;
+  }));
+  assert.equal(tones.size, 4);
+});
+
+test("a weekend round offers exactly one blend in three games when the child is ready", () => {
+  const p = learn(createProgress(), ["ㄇ", "ㄚ"]);
+  assert.equal(weekendQuestion(p, 2, { day, random: () => 0 }).kind, "blend");
+  assert.equal(weekendQuestion(p, 0, { day, random: () => 0 }).kind, "listen");
+  assert.equal(weekendQuestion(p, 1, { day, random: () => 0 }).kind, "picture");
+  assert.notEqual(weekendQuestion(createProgress(), 2, { day, random: () => 0 }).kind, "blend");
 });

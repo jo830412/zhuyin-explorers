@@ -1,5 +1,5 @@
 
-const cacheName = "zhuyin-garden-v15";
+const cacheName = "zhuyin-garden-v16";
 const appRoot = new URL("./", self.location.href);
 const index = new URL("index.html", appRoot).href;
 const assets = [
@@ -10,7 +10,8 @@ const assets = [
   "assets/practice/dinosaur.svg", "assets/practice/dog.svg", "assets/practice/tadpole.svg",
   "assets/practice/zebra.svg", "assets/practice/grapes.svg", "assets/practice/cat.svg", "assets/practice/elephant.svg",
   "assets/practice/hippo.svg", "assets/practice/chick.svg", "assets/practice/balloon.svg", "assets/practice/watermelon.svg",
-  "assets/practice/license.txt",
+  "assets/practice/spider.svg", "assets/practice/rice.svg", "assets/practice/lion.svg", "assets/practice/sunrise.svg",
+  "assets/practice/mom.svg", "assets/practice/license.txt",
   ...Array.from({ length: 37 }, (_, i) => "assets/audio/" + (0x3105 + i).toString(16) + ".wav"),
 ];
 self.addEventListener("install", event => {

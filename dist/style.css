@@ -137,6 +137,17 @@ p { line-height: 1.7; }
 .mode-tile .locked-note { color: #6a5320; font-weight: 700; }
 .picture-card { margin: 0; width: clamp(160px, 34vw, 240px); aspect-ratio: 1; }
 .picture-card img { width: 100%; height: 100%; display: block; border-radius: 28px; }
+.blend-picture { width: clamp(125px, 33vw, 190px); }
+.blend-slots { display: flex; gap: 10px; justify-content: center; }
+.blend-slot {
+  display: grid; place-items: center; min-width: 54px; min-height: 54px;
+  border: 2px solid #c6dece; border-radius: 16px; background: var(--mint);
+  color: #245b3b; font-size: 1.9rem; line-height: 1; font-weight: 800;
+}
+.blend-slot.active { border: 2px dashed var(--purple); background: var(--lavender); color: var(--purple); }
+.blend-slot.active ~ .blend-slot { border-color: var(--line); background: var(--paper); color: #81778c; }
+.tone-reading { color: var(--purple-dark); font-size: clamp(2.6rem, 10vw, 4rem); line-height: 1.15; font-weight: 800; }
+.game-option.tone-option { min-height: 64px; font-size: clamp(1rem, 4vw, 1.45rem); }
 .parent-line { background: #fbefc9; border-radius: 13px; padding: 6px 14px; color: #51432e; }
 .parent-line strong { font-size: 1.15rem; }
 .audio-error { display: grid; gap: 8px; justify-items: center; background: #fbeee8; border: 1px solid #ecd3c6; border-radius: 17px; padding: 12px 16px; color: #6b3d2a; }
@@ -248,6 +259,28 @@ p { line-height: 1.7; }
 .mode-tile.current { border: 2px solid var(--purple); }
 .level-tag { justify-self: start; font-size: .86rem; font-weight: 750; color: var(--purple-dark); background: #fffdf9; border-radius: 100px; padding: 1px 10px; }
 .math-start { justify-items: center; text-align: center; }
+.story-tile { background: #fce9e4; border-color: #edcabf; }
+.story-tile:hover { background: #f9dcd3; }
+.story-board { display: grid; justify-items: center; gap: 9px; width: 100%; }
+.story-instruction { color: #6d3d38; font-weight: 750; }
+.story-plate {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 7px; width: min(390px, 100%);
+  padding: 10px; border: 3px solid #e9beb4; border-radius: 26px; background: #fff0e9;
+}
+.story-berry {
+  position: relative; display: grid; place-items: center; width: 100%; min-width: 0; min-height: 46px; padding: 0;
+  aspect-ratio: 1; border: 1px solid #e0b7ad; border-radius: 14px; background: #fffdf9;
+}
+@media (max-width: 400px) { .story-plate { padding: 6px; gap: 4px; } }
+@media (max-width: 350px) { .story-panel { padding-inline: 9px; } }
+.story-berry:hover:not(:disabled) { background: #fde5df; }
+.story-berry.gone { border-style: dashed; background: #fae5dd; color: #8e493b; }
+.berry-art { font-size: clamp(1.42rem, 5.5vw, 2.15rem); line-height: 1; }
+.story-berry.gone .berry-art { font-size: 1.34rem; font-weight: 800; }
+.story-berry b {
+  position: absolute; inset: auto 2px 2px auto; display: grid; place-items: center; min-width: 21px; height: 21px;
+  border-radius: 50%; background: var(--purple-dark); color: white; font-size: .75rem;
+}
 .ten-frame { display: grid; grid-template-columns: repeat(5, 1fr); width: min(370px, 100%); border: 3px solid #d9c9a8; border-radius: 16px; background: #fffaf0; overflow: hidden; }
 .frame-cell { position: relative; aspect-ratio: 1; display: grid; place-items: center; border-right: 2px solid #eadfc8; border-bottom: 2px solid #eadfc8; }
 .frame-cell:nth-child(5n) { border-right: 0; }
@@ -304,5 +337,10 @@ p { line-height: 1.7; }
   .picture-card { width: 150px; }
   .game-option { min-height: 70px; font-size: 2.3rem; }
   .say-it { padding: 10px 18px; gap: 4px; }
+  /* 草莓題：盤子縮小一點，還沒有訊息時不留空行，「一起數一數」和數字鍵都看得到。 */
+  .math-panel .game-message:empty { display: none; }
+  .story-board { gap: 5px; }
+  .story-board p { line-height: 1.45; }
+  .story-plate { width: min(320px, 100%); padding: 8px; gap: 6px; }
 }
 

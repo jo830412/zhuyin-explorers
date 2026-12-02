@@ -4,9 +4,55 @@ import {
   mathLevels, createMathProgress, normalizeMath, levelFacts, equationText, mathQuestionSpeech, mathAnswerSpeech,
   frameCells, answerPad, pickFact, makeMathRound, startMathQuestion, answerMath, recordMath, levelMastery,
   finishMathRound, troubleFacts, mathRoundSize, useMathHint, mathHintVisible, factLabel, mathFromTransfer,
-  countedKinds,
+  countedKinds, makeStoryRound, toggleStoryBerry,
 } from "../dist/math.js";
 import { createProgress, exportProgress, parseProgress } from "../dist/learning.js";
+
+test("strawberry stories have distinct subtraction questions within ten", () => {
+  const math = createMathProgress();
+  const facts = makeStoryRound(math, () => 0);
+  assert.equal(facts.length, 3);
+  assert.equal(new Set(facts.map(fact => fact.key)).size, 3);
+  for (const fact of facts) {
+    assert.ok(fact.story);
+    assert.equal(fact.type, "sub");
+    assert.ok(fact.a <= 10 && fact.b <= fact.a);
+    assert.match(mathQuestionSpeech(fact), /草莓/);
+  }
+});
+
+test("strawberry stories use a two-row pad from 0 to 9 that covers every answer", () => {
+  assert.deepEqual(answerPad(3, { story: true }), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  const math = createMathProgress();
+  for (let i = 0; i < 30; i++) {
+    for (const fact of makeStoryRound(math)) assert.ok(answerPad(fact.level, { story: true }).includes(fact.answer));
+  }
+});
+
+test("children must remove exactly the requested strawberries before answering", () => {
+  const fact = { story: true, type: "sub", level: 3, key: "5-2", a: 5, b: 2, answer: 3 };
+  const start = startMathQuestion(fact);
+  assert.equal(answerMath(start, 3), start);
+  let state = toggleStoryBerry(start, 0);
+  assert.deepEqual(state.removed, [0]);
+  assert.equal(toggleStoryBerry(state, 5), state);
+  state = toggleStoryBerry(state, 3);
+  assert.equal(toggleStoryBerry(state, 4), state);
+  assert.deepEqual(toggleStoryBerry(state, 0).removed, [3]);
+  state = answerMath(state, 3);
+  assert.equal(state.outcome, "first");
+  assert.equal(toggleStoryBerry(state, 0), state);
+});
+
+test("story rounds are saved without advancing the normal math levels", () => {
+  const math = createMathProgress();
+  const played = Array.from({ length: 3 }, () => ({ level: 3, outcome: "first" }));
+  const result = finishMathRound(math, played, "2026-12-02", { story: true });
+  assert.equal(result.leveledUp, false);
+  assert.equal(math.unlocked, 0);
+  const restored = mathFromTransfer(exportProgress(createProgress(), "2026-12-02", { math }));
+  assert.deepEqual(restored.rounds[0], { date: "2026-12-02", level: 3, first: 3, total: 3, story: true });
+});
 
 const sequence = values => {
   let i = 0;

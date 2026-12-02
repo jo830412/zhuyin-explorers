@@ -14,6 +14,8 @@ export const mathLevels = [
   { id: "missing", title: "填空算式", goal: "算式少了一個數，想一想是幾，例如 3 + ? = 7。", icon: "❓" },
 ];
 
+const storyLevel = mathLevels.findIndex(level => level.id === "sub");
+const storyRoundSize = 3;
 const historyLimit = 300;
 const roundLimit = 80;
 
@@ -42,6 +44,7 @@ export function validateMath(data) {
     && data.history.every(item => isObject(item) && isDay(item.date) && isLevel(item.level)
       && typeof item.key === "string" && mathOutcomes.includes(item.outcome))
     && data.rounds.every(item => isObject(item) && isDay(item.date) && isLevel(item.level)
+      && (item.story === undefined || typeof item.story === "boolean")
       && isCount(item.first) && isCount(item.total) && item.first <= item.total);
   if (!fine) throw new Error("數學紀錄格式有問題，請回原本的地方重新複製完整紀錄。");
   const unlocked = Math.min(data.unlocked ?? 0, mathLevels.length - 1);
@@ -110,6 +113,7 @@ export function equationText(fact, answer = "?") {
 
 /** 念給孩子聽的題目。 */
 export function mathQuestionSpeech(fact) {
+  if (fact.story) return `盤子裡有 ${fact.a} 顆草莓，吃掉 ${fact.b} 顆，還剩幾顆？`;
   if (fact.type === "missing") {
     const word = fact.op === "add" ? "加" : "減";
     return fact.blank === "first"
@@ -125,6 +129,7 @@ export function mathQuestionSpeech(fact) {
 
 /** 答完念的完整句子，讓他聽到整個算式。 */
 export function mathAnswerSpeech(fact) {
+  if (fact.story) return `${fact.a} 顆草莓吃掉 ${fact.b} 顆，還剩 ${fact.answer} 顆。`;
   if (fact.type === "missing") return `${fact.a} ${fact.op === "add" ? "加" : "減"} ${fact.b}，等於 ${fact.result}。`;
   if (fact.type === "count") return `${fact.answer} 個。`;
   if (fact.type === "add") return `${fact.a} 加 ${fact.b}，等於 ${fact.answer}。`;
@@ -176,7 +181,9 @@ export function countedKinds(fact) {
 }
 
 /** 選答案要用的數字：會出現 0 的關卡才放 0。 */
-export function answerPad(level) {
+export function answerPad(level, { story = false } = {}) {
+  // 草莓題最多 10 顆、至少吃掉 1 顆，答案只會是 0～9：0～4、5～9 兩排就夠，iPad 橫放不用往下滑。
+  if (story) return range(0, 9);
   const id = mathLevels[level]?.id;
   return id === "sub" || id === "equation" ? range(0, 10) : range(1, 10);
 }
@@ -231,20 +238,40 @@ export function makeMathRound(math, { level = math.level, random = Math.random }
   });
 }
 
+export function makeStoryRound(math, random = Math.random) {
+  const pool = levelFacts(storyLevel).filter(fact => fact.a >= 3);
+  return Array.from({ length: storyRoundSize }, () => {
+    const fact = weightedPick(pool, pool.map(item => factWeight(math, item)), random);
+    pool.splice(pool.indexOf(fact), 1);
+    return { ...fact, story: true };
+  });
+}
+
 export function startMathQuestion(fact) {
-  return { fact, misses: [], helped: false, outcome: null };
+  return { fact, misses: [], helped: false, outcome: null, ...(fact.story ? { removed: [] } : {}) };
+}
+
+export function storyReady(state) {
+  return !state.fact.story || state.removed.length === state.fact.b;
+}
+
+export function toggleStoryBerry(state, index) {
+  const { fact, removed } = state;
+  if (!fact.story || state.outcome !== null || !Number.isInteger(index) || index < 0 || index >= fact.a) return state;
+  if (removed.includes(index)) return { ...state, removed: removed.filter(berry => berry !== index) };
+  return storyReady(state) ? state : { ...state, removed: [...removed, index] };
 }
 
 /** 孩子自己按「數一數」：之後答對算「提示後答對」。 */
 export function useMathHint(state) {
-  return state.outcome !== null || state.helped ? state : { ...state, helped: true };
+  return state.outcome !== null || state.helped || !storyReady(state) ? state : { ...state, helped: true };
 }
 
 export const mathHintVisible = state => state.helped || state.misses.length > 0 || state.outcome === "shown";
 
 /** 第一次答錯給提示（數點點），第二次答錯就看答案。 */
 export function answerMath(state, value) {
-  if (state.outcome !== null || state.misses.includes(value)) return state;
+  if (state.outcome !== null || state.misses.includes(value) || !storyReady(state)) return state;
   if (value === state.fact.answer) return { ...state, outcome: state.misses.length || state.helped ? "hint" : "first" };
   const misses = [...state.misses, value];
   return { ...state, misses, outcome: misses.length >= 2 ? "shown" : null };
@@ -272,11 +299,12 @@ export function perfectRound(results, level) {
  * 回合結束時記錄並判斷升級；回傳 { leveledUp, level }。
  * 這一回合目前關卡的題目全部一次答對就過關；或者跨回合累積，最近 6 題有 5 題一次答對也過關。
  */
-export function finishMathRound(math, results, day) {
-  const level = math.level;
+export function finishMathRound(math, results, day, { story = false } = {}) {
+  const level = story ? storyLevel : math.level;
   const first = results.filter(item => item.outcome === "first").length;
-  math.rounds.push({ date: day, level, first, total: results.length });
+  math.rounds.push({ date: day, level, first, total: results.length, ...(story ? { story: true } : {}) });
   if (math.rounds.length > roundLimit) math.rounds.splice(0, math.rounds.length - roundLimit);
+  if (story) return { leveledUp: false, level };
   const canLevelUp = level === math.unlocked && level < mathLevels.length - 1;
   if (canLevelUp && (perfectRound(results, level) || levelMastery(math, level).mastered)) {
     math.unlocked = level + 1;
