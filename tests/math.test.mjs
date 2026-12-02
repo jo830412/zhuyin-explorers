@@ -4,28 +4,30 @@ import {
   mathLevels, createMathProgress, normalizeMath, levelFacts, equationText, mathQuestionSpeech, mathAnswerSpeech,
   frameCells, answerPad, pickFact, makeMathRound, startMathQuestion, answerMath, recordMath, levelMastery,
   finishMathRound, troubleFacts, mathRoundSize, useMathHint, mathHintVisible, factLabel, mathFromTransfer,
-  countedKinds, makeStoryRound, toggleStoryBerry,
+  countedKinds, makeStoryRound, toggleStoryBerry, storyPad, storySlots,
 } from "../dist/math.js";
 import { createProgress, exportProgress, parseProgress } from "../dist/learning.js";
 
-test("strawberry stories have distinct subtraction questions within ten", () => {
+test("a strawberry round puts some in, eats some, then puts some in again", () => {
   const math = createMathProgress();
   const facts = makeStoryRound(math, () => 0);
-  assert.equal(facts.length, 3);
+  assert.deepEqual(facts.map(fact => fact.type), ["add", "sub", "add"]);
   assert.equal(new Set(facts.map(fact => fact.key)).size, 3);
   for (const fact of facts) {
     assert.ok(fact.story);
-    assert.equal(fact.type, "sub");
-    assert.ok(fact.a <= 10 && fact.b <= fact.a);
-    assert.match(mathQuestionSpeech(fact), /草莓/);
+    assert.ok(fact.a >= 1 && fact.b >= 1);
+    assert.ok(fact.type === "add" ? fact.a + fact.b <= 10 : fact.b <= fact.a && fact.a <= 10);
+    assert.match(mathQuestionSpeech(fact), fact.type === "add" ? /放進/ : /吃掉/);
+    assert.match(mathAnswerSpeech(fact), new RegExp(`${fact.answer} 顆`));
   }
 });
 
-test("strawberry stories use a two-row pad from 0 to 9 that covers every answer", () => {
-  assert.deepEqual(answerPad(3, { story: true }), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+test("strawberry stories use a two-row pad that covers every answer", () => {
+  assert.deepEqual(storyPad({ type: "sub" }), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(storyPad({ type: "add" }), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   const math = createMathProgress();
   for (let i = 0; i < 30; i++) {
-    for (const fact of makeStoryRound(math)) assert.ok(answerPad(fact.level, { story: true }).includes(fact.answer));
+    for (const fact of makeStoryRound(math)) assert.ok(storyPad(fact).includes(fact.answer));
   }
 });
 
@@ -34,14 +36,26 @@ test("children must remove exactly the requested strawberries before answering",
   const start = startMathQuestion(fact);
   assert.equal(answerMath(start, 3), start);
   let state = toggleStoryBerry(start, 0);
-  assert.deepEqual(state.removed, [0]);
+  assert.deepEqual(state.moved, [0]);
   assert.equal(toggleStoryBerry(state, 5), state);
   state = toggleStoryBerry(state, 3);
   assert.equal(toggleStoryBerry(state, 4), state);
-  assert.deepEqual(toggleStoryBerry(state, 0).removed, [3]);
+  assert.deepEqual(toggleStoryBerry(state, 0).moved, [3]);
   state = answerMath(state, 3);
   assert.equal(state.outcome, "first");
   assert.equal(toggleStoryBerry(state, 0), state);
+});
+
+test("adding strawberries fills only the empty places after the ones already there", () => {
+  const fact = { story: true, type: "add", level: 1, key: "3+2", a: 3, b: 2, answer: 5 };
+  assert.equal(storySlots(fact), 5);
+  const start = startMathQuestion(fact);
+  assert.equal(toggleStoryBerry(start, 1), start, "原本的草莓不能動");
+  assert.equal(toggleStoryBerry(start, 5), start);
+  let state = toggleStoryBerry(toggleStoryBerry(start, 3), 4);
+  assert.deepEqual(state.moved, [3, 4]);
+  assert.deepEqual(toggleStoryBerry(state, 3).moved, [4], "放錯了可以拿回來");
+  assert.equal(answerMath(state, 5).outcome, "first");
 });
 
 test("story rounds are saved without advancing the normal math levels", () => {
@@ -263,4 +277,14 @@ test("the equation level now opens the fill-in level", () => {
   const last = createMathProgress();
   last.level = last.unlocked = mathLevels.length - 1;
   assert.equal(finishMathRound(last, results, "2026-12-01").leveledUp, false, "最後一關沒有下一關");
+});
+
+test("shop rounds are saved without advancing the normal math levels", () => {
+  const math = createMathProgress();
+  const result = finishMathRound(math, [{ outcome: "first" }, { outcome: "hint" }, { outcome: "first" }], "2026-12-02", { shop: true });
+  assert.equal(result.leveledUp, false);
+  assert.equal(math.unlocked, 0);
+  const restored = mathFromTransfer(exportProgress(createProgress(), "2026-12-02", { math }));
+  assert.equal(restored.rounds[0].shop, true);
+  assert.equal(restored.rounds[0].first, 2);
 });

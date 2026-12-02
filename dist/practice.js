@@ -1,10 +1,15 @@
 import { cardBySymbol, skillLevel, newCards } from "./learning.js";
-import { pictureItems, contrastPairs, blendItems, toneGroups } from "./practice-content.js";
+import { pictureItems, contrastPairs, blendItems, toneGroups, huntIdeas } from "./practice-content.js";
 
+// 選玩法頁照這個順序排。
 export const practiceModes = {
   listen: { title: "聽聲音找卡", description: "點喇叭聽一個音，找出對的注音。" },
+  bubble: { title: "戳泡泡", description: "聽一個音，戳破寫著那個注音的泡泡。" },
   picture: { title: "看圖找注音", description: "看圖說說看，找出字開頭的注音。大人陪著念題目。" },
+  memory: { title: "翻牌配對", description: "翻開兩張牌，把注音和圖配成一對。" },
   contrast: { title: "雙音比一比", description: "兩個很像的音，聽聽看是哪一個。" },
+  hunt: { title: "家裡尋寶", description: "聽一個音，在家裡找一樣名字開頭是這個音的東西。" },
+  trace: { title: "描注音", description: "用手指照著淺色的字描一遍。" },
   blend: { title: "拼注音", description: "看圖聽詞，把聽到的音一個一個拼起來。" },
   tone: { title: "聽一聽聲調", description: "聽一個字，找出它是第幾聲。" },
 };
@@ -86,6 +91,59 @@ function listenQuestion(progress, { day, previousTarget, random }) {
     kind: "listen", target, choices: withDistractors(target, learned, random),
     prompt: { label: "先聽一聽，再點你聽到的注音。", audio: card.audio, cue: card.word },
   };
+}
+
+// 戳泡泡：和聽音找卡一樣是聽音辨認，但有 4 顆泡泡可以戳。
+function bubbleQuestion(progress, options) {
+  const question = listenQuestion(progress, options);
+  if (!question) return null;
+  const learned = learnedSymbols(progress);
+  const others = shuffleWith(learned.filter(symbol => symbol !== question.target), options.random).slice(0, 3);
+  return {
+    ...question, kind: "bubble", choices: shuffleWith([question.target, ...others], options.random),
+    prompt: { ...question.prompt, label: "聽一聽，戳破對的泡泡！" },
+  };
+}
+
+// 家裡尋寶：不用選答案，孩子把東西拿來，大人確認後按「找到了」。
+function huntQuestion(progress, { day, previousTarget, random }) {
+  const targets = learnedSymbols(progress).filter(symbol => huntIdeas[symbol]);
+  if (!targets.length) return null;
+  const target = weightedPick(avoid(targets, previousTarget), symbol => focusWeight(progress, symbol, day), random);
+  return { kind: "hunt", target, choices: [], prompt: { ideas: huntIdeas[target] } };
+}
+
+// 描注音：用手指照著描，描得夠完整就算完成。
+function traceQuestion(progress, { day, previousTarget, random }) {
+  const learned = learnedSymbols(progress);
+  if (!learned.length) return null;
+  const target = weightedPick(avoid(learned, previousTarget), symbol => focusWeight(progress, symbol, day), random);
+  return { kind: "trace", target, choices: [], prompt: {} };
+}
+
+export const memoryPairs = 4;
+
+/**
+ * 翻牌配對的牌：學過、有圖的音挑最多 4 個，每個音一張注音牌、一張圖牌，洗好排開。
+ * 至少要 2 對才玩。
+ */
+function memoryQuestion(progress, { day, random }) {
+  const learned = learnedSymbols(progress);
+  const pool = [...new Set(pictureItems.filter(item => learned.includes(item.symbol)).map(item => item.symbol))];
+  if (pool.length < 2) return null;
+  const chosen = [];
+  while (chosen.length < Math.min(memoryPairs, pool.length)) {
+    const rest = pool.filter(symbol => !chosen.includes(symbol));
+    chosen.push(weightedPick(rest, symbol => focusWeight(progress, symbol, day), random));
+  }
+  const cards = chosen.flatMap(symbol => {
+    const item = pick(pictureItems.filter(candidate => candidate.symbol === symbol), random);
+    return [
+      { symbol, face: "symbol" },
+      { symbol, face: "picture", word: item.word, focus: item.focus, image: item.image, alt: item.alt },
+    ];
+  });
+  return { kind: "memory", target: chosen[0], choices: [], cards: shuffleWith(cards, random) };
 }
 
 function pictureQuestion(progress, { day, previousTarget, random }) {
@@ -174,7 +232,8 @@ function toneQuestion(progress, { previousReading, random }) {
 }
 
 const builders = {
-  listen: listenQuestion, picture: pictureQuestion, contrast: contrastQuestion,
+  listen: listenQuestion, bubble: bubbleQuestion, picture: pictureQuestion, memory: memoryQuestion,
+  contrast: contrastQuestion, hunt: huntQuestion, trace: traceQuestion,
   blend: blendQuestion, tone: toneQuestion,
 };
 
@@ -250,6 +309,12 @@ export function answerQuestion(state, choice) {
   if (part && state.step < question.steps.length - 1) {
     return { ...state, step: state.step + 1, misses: [], helped };
   }
+  return { ...state, outcome: helped ? "hint" : "first" };
+}
+
+/** 不用選答案的題目（尋寶、描注音）完成了：自己做到算 first，看過提示算 hint。 */
+export function solveQuestion(state, helped = false) {
+  if (!state || state.outcome !== null || state.question.choices.length) return state;
   return { ...state, outcome: helped ? "hint" : "first" };
 }
 

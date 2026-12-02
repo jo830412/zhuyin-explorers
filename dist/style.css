@@ -344,3 +344,107 @@ p { line-height: 1.7; }
   .story-plate { width: min(320px, 100%); padding: 8px; gap: 6px; }
 }
 
+
+/* ---- 戳泡泡 ---- */
+.bubble-sky {
+  grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 26px; width: min(380px, 100%);
+  padding: 14px 10px; border-radius: 28px; background: linear-gradient(#eef6ff, #f9f4ff);
+}
+.game-option.bubble {
+  justify-self: center; width: clamp(92px, 24vw, 118px); aspect-ratio: 1; min-height: 0; border-radius: 50%;
+  border: 2px solid #c9dcf7; color: var(--purple-dark);
+  background: radial-gradient(circle at 32% 28%, #fff 0 14%, #e3efff 15% 55%, #cfe0fb 100%);
+  box-shadow: inset -6px -8px 14px rgba(120, 150, 220, .25);
+  animation: bob 2.6s ease-in-out infinite alternate; animation-delay: calc(var(--i) * -.7s);
+}
+.game-option.bubble:not(:disabled):hover { background: radial-gradient(circle at 32% 28%, #fff 0 14%, #d8e8ff 15% 55%, #c2d6f8 100%); }
+.game-option.bubble.missed { animation: none; opacity: .35; transform: scale(.82); }
+.game-option.bubble.correct { animation: none; background: radial-gradient(circle at 32% 28%, #fff 0 14%, #dff3e5 15% 60%, #b8e0c4 100%); border-color: #a1cbb0; }
+.celebrate .game-option.bubble.correct { animation: burst .55s ease-out; }
+@keyframes bob { from { transform: translateY(-6px); } to { transform: translateY(6px); } }
+@keyframes burst { 0% { transform: scale(1); } 45% { transform: scale(1.22); box-shadow: 0 0 0 14px rgba(161, 203, 176, .35); } 100% { transform: scale(1); } }
+
+/* ---- 翻牌配對 ---- */
+.memory-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; width: min(560px, 100%); }
+.memory-card {
+  display: grid; place-items: center; align-content: center; gap: 2px; aspect-ratio: 3 / 4; min-width: 0; padding: 6px;
+  border: 2px solid #dacdf5; border-radius: 18px; background: var(--purple); color: #fff; cursor: pointer;
+  font: inherit; box-shadow: inset 0 -4px 0 #43247b;
+}
+.memory-back { font-size: clamp(1.8rem, 6vw, 2.6rem); font-weight: 800; opacity: .8; }
+.memory-card.up { background: #fffdf9; color: var(--purple-dark); box-shadow: none; }
+.memory-card.matched { background: #e6f4ea; border-color: #a1cbb0; }
+.memory-card.matched:disabled { cursor: default; }
+.memory-card img { width: 82%; height: auto; border-radius: 12px; }
+.memory-symbol { font-size: clamp(2.4rem, 8vw, 3.6rem); font-weight: 800; line-height: 1; }
+.memory-word { font-size: clamp(.8rem, 2.6vw, 1rem); font-weight: 750; }
+.memory-card.flip-in { animation: flip-in .28s ease-out; }
+@keyframes flip-in { from { transform: rotateY(90deg); } to { transform: none; } }
+
+/* ---- 家裡尋寶 ---- */
+.hunt-symbol { width: clamp(120px, 20vw, 160px); }
+.hunt-ideas { font-size: 1.15rem; line-height: 1.7; }
+
+/* ---- 描注音 ---- */
+.trace-pad {
+  width: min(320px, 78vw); aspect-ratio: 1; border: 3px dashed #d9caf6; border-radius: 28px; background: #fffdf9;
+  background-image: linear-gradient(#efe9f8 1px, transparent 1px), linear-gradient(90deg, #efe9f8 1px, transparent 1px);
+  background-size: 50% 50%; background-position: center;
+}
+.trace-pad.done { border-style: solid; border-color: #a1cbb0; }
+.trace-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.trace-meter { width: min(320px, 78vw); height: 12px; appearance: none; border: none; border-radius: 100px; background: #ebe5f2; color: #4f9a6a; }
+.trace-meter::-webkit-progress-bar { background: #ebe5f2; border-radius: 100px; }
+.trace-meter::-webkit-progress-value { background: #4f9a6a; border-radius: 100px; }
+.trace-meter::-moz-progress-bar { background: #4f9a6a; border-radius: 100px; }
+
+/* ---- 數學：草莓放進去、小商店 ---- */
+.extra-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.story-berry.gone.added { border-style: solid; background: #fffdf9; }
+.story-berry.added { border-color: #e9a99a; background: #fff3ee; }
+.shop-tile { background: #fff4d6; border-color: #ecd9a4; }
+.shop-tile:hover { background: #fdecc0; }
+.shop-item { display: grid; justify-items: center; gap: 2px; }
+.shop-icon { font-size: clamp(3.6rem, 12vw, 5rem); line-height: 1.1; }
+.shop-name { font-size: 1.25rem; font-weight: 800; color: #51432e; }
+.price-tag { padding: 2px 16px; border-radius: 100px; background: #fbefc9; border: 2px solid #ecd9a4; color: #6a5320; font-size: 1.4rem; font-weight: 800; }
+.shop-tray {
+  display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; width: min(420px, 100%); min-height: 84px;
+  padding: 10px; border: 3px solid #e8d7b0; border-radius: 22px; background: #fffaf0;
+}
+.shop-tray.empty { color: #9a8a6c; border-style: dashed; }
+.shop-total { font-weight: 750; color: #51432e; }
+.shop-total strong { font-size: 1.4rem; }
+.purse { display: flex; gap: 22px; justify-content: center; }
+.coin {
+  display: grid; place-items: center; align-content: center; border-radius: 50%; font: inherit; font-weight: 800; line-height: 1;
+  border: 3px solid #b9b2a3; background: radial-gradient(circle at 35% 30%, #fdfcf8, #ddd8cc); color: #4a4436; cursor: pointer;
+}
+.coin small { font-size: .7rem; font-weight: 700; }
+.coin-1 { width: 52px; height: 52px; font-size: 1.4rem; }
+.coin-5 { width: 64px; height: 64px; font-size: 1.7rem; border-color: #c2a35a; background: radial-gradient(circle at 35% 30%, #fff8e1, #e9cf8a); color: #5a4512; }
+.purse-coin.coin-1 { width: 74px; height: 74px; font-size: 1.9rem; }
+.purse-coin.coin-5 { width: 88px; height: 88px; font-size: 2.2rem; }
+.coin:disabled { cursor: default; opacity: .5; }
+.shop-tray .coin:disabled { opacity: 1; }
+
+@media (prefers-reduced-motion: reduce) {
+  .game-option.bubble, .celebrate .game-option.bubble.correct, .memory-card.flip-in { animation: none; }
+}
+@media (max-width: 600px) {
+  .memory-grid { gap: 7px; }
+  .memory-card { border-radius: 14px; padding: 4px; }
+}
+@media (min-width: 720px) and (max-height: 860px) {
+  .memory-grid { width: min(520px, 100%); }
+  .shop-icon { font-size: 3.6rem; }
+  .shop-tray { min-height: 72px; }
+  .trace-pad { width: min(280px, 60vh); }
+  .trace-meter { width: min(280px, 60vh); }
+}
+.shop-counter { display: grid; justify-items: center; gap: 12px; width: 100%; }
+/* 寬螢幕：商品在左、付錢的地方在右，iPad 橫放不用往下滑。 */
+@media (min-width: 720px) {
+  .shop-panel { grid-template-columns: minmax(180px, 240px) minmax(0, 1fr); align-items: center; justify-items: stretch; }
+  .shop-panel .shop-item { gap: 8px; }
+}

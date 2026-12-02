@@ -191,8 +191,9 @@ const practiceOutcomes = ["first", "hint", "shown"];
 /**
  * 記一題小遊戲。各題型分開存在 entries[symbol].practice[kind]，不影響口頭認讀的熟練度。
  * 自己找到答案（first、hint）會得到一顆今日星星，回傳是否得到星星。跳過不記。
+ * star: false 只記這個音的紀錄、不給星星（翻牌一局有好幾對，整局只給一顆星，見 awardStar）。
  */
-export function recordPractice(progress, { kind, target, outcome, day }) {
+export function recordPractice(progress, { kind, target, outcome, day, star = true }) {
   const entry = progress.entries[target];
   if (!entry || !practiceOutcomes.includes(outcome)) return false;
   const stat = (entry.practice ??= {})[kind] ??= { count: 0, first: 0, hint: 0, shown: 0 };
@@ -200,7 +201,12 @@ export function recordPractice(progress, { kind, target, outcome, day }) {
   stat[outcome] += 1;
   stat.lastDay = day;
   stat.lastOutcome = outcome;
-  if (outcome === "shown") return false;
+  if (outcome === "shown" || !star) return false;
+  return awardStar(progress, day);
+}
+
+/** 給一顆今日星星，回傳 true。 */
+export function awardStar(progress, day) {
   const stars = progress.stars ??= {};
   stars[day] = (stars[day] ?? 0) + 1;
   for (const old of Object.keys(stars).sort().slice(0, -400)) delete stars[old];

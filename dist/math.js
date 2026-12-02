@@ -15,7 +15,10 @@ export const mathLevels = [
 ];
 
 const storyLevel = mathLevels.findIndex(level => level.id === "sub");
+const addStoryLevel = mathLevels.findIndex(level => level.id === "add10");
 const storyRoundSize = 3;
+// 草莓故事一回合：放進去、吃掉、再放進去，加減都動手做一次。
+const storyPlan = ["add", "sub", "add"];
 const historyLimit = 300;
 const roundLimit = 80;
 
@@ -45,6 +48,7 @@ export function validateMath(data) {
       && typeof item.key === "string" && mathOutcomes.includes(item.outcome))
     && data.rounds.every(item => isObject(item) && isDay(item.date) && isLevel(item.level)
       && (item.story === undefined || typeof item.story === "boolean")
+      && (item.shop === undefined || typeof item.shop === "boolean")
       && isCount(item.first) && isCount(item.total) && item.first <= item.total);
   if (!fine) throw new Error("數學紀錄格式有問題，請回原本的地方重新複製完整紀錄。");
   const unlocked = Math.min(data.unlocked ?? 0, mathLevels.length - 1);
@@ -113,6 +117,7 @@ export function equationText(fact, answer = "?") {
 
 /** 念給孩子聽的題目。 */
 export function mathQuestionSpeech(fact) {
+  if (fact.story && fact.type === "add") return `盤子裡有 ${fact.a} 顆草莓，又放進 ${fact.b} 顆，現在有幾顆？`;
   if (fact.story) return `盤子裡有 ${fact.a} 顆草莓，吃掉 ${fact.b} 顆，還剩幾顆？`;
   if (fact.type === "missing") {
     const word = fact.op === "add" ? "加" : "減";
@@ -129,6 +134,7 @@ export function mathQuestionSpeech(fact) {
 
 /** 答完念的完整句子，讓他聽到整個算式。 */
 export function mathAnswerSpeech(fact) {
+  if (fact.story && fact.type === "add") return `${fact.a} 顆草莓再放進 ${fact.b} 顆，一共 ${fact.answer} 顆。`;
   if (fact.story) return `${fact.a} 顆草莓吃掉 ${fact.b} 顆，還剩 ${fact.answer} 顆。`;
   if (fact.type === "missing") return `${fact.a} ${fact.op === "add" ? "加" : "減"} ${fact.b}，等於 ${fact.result}。`;
   if (fact.type === "count") return `${fact.answer} 個。`;
@@ -181,9 +187,7 @@ export function countedKinds(fact) {
 }
 
 /** 選答案要用的數字：會出現 0 的關卡才放 0。 */
-export function answerPad(level, { story = false } = {}) {
-  // 草莓題最多 10 顆、至少吃掉 1 顆，答案只會是 0～9：0～4、5～9 兩排就夠，iPad 橫放不用往下滑。
-  if (story) return range(0, 9);
+export function answerPad(level) {
   const id = mathLevels[level]?.id;
   return id === "sub" || id === "equation" ? range(0, 10) : range(1, 10);
 }
@@ -238,9 +242,21 @@ export function makeMathRound(math, { level = math.level, random = Math.random }
   });
 }
 
+/** 草莓題的數字鍵只放兩排：吃掉的答案是 0～9，放進去的答案是 1～10，iPad 橫放不用往下滑。 */
+export function storyPad(fact) {
+  return fact.type === "add" ? range(1, 10) : range(0, 9);
+}
+
+// 放進去的題目用 1～10 的加法（兩邊都至少 1 顆），吃掉的題目盤子裡至少 3 顆。
+function storyPool(type) {
+  if (type === "sub") return levelFacts(storyLevel).filter(fact => fact.a >= 3);
+  return [...levelFacts(addStoryLevel - 1), ...levelFacts(addStoryLevel)];
+}
+
 export function makeStoryRound(math, random = Math.random) {
-  const pool = levelFacts(storyLevel).filter(fact => fact.a >= 3);
-  return Array.from({ length: storyRoundSize }, () => {
+  const pools = { add: storyPool("add"), sub: storyPool("sub") };
+  return storyPlan.slice(0, storyRoundSize).map(type => {
+    const pool = pools[type];
     const fact = weightedPick(pool, pool.map(item => factWeight(math, item)), random);
     pool.splice(pool.indexOf(fact), 1);
     return { ...fact, story: true };
@@ -248,18 +264,26 @@ export function makeStoryRound(math, random = Math.random) {
 }
 
 export function startMathQuestion(fact) {
-  return { fact, misses: [], helped: false, outcome: null, ...(fact.story ? { removed: [] } : {}) };
+  return { fact, misses: [], helped: false, outcome: null, ...(fact.story ? { moved: [] } : {}) };
 }
+
+/** 盤子上的格子數：吃掉題是原本的 a 顆，放進題是 a 顆加上 b 個空位。 */
+export const storySlots = fact => fact.type === "add" ? fact.a + fact.b : fact.a;
 
 export function storyReady(state) {
-  return !state.fact.story || state.removed.length === state.fact.b;
+  return !state.fact.story || state.moved.length === state.fact.b;
 }
 
+/**
+ * 點盤子上的一格。吃掉題：點草莓吃掉、再點一次放回來。
+ * 放進題：前 a 格是原本的草莓不能動，後面的空位點了放進一顆、再點一次拿走。
+ */
 export function toggleStoryBerry(state, index) {
-  const { fact, removed } = state;
-  if (!fact.story || state.outcome !== null || !Number.isInteger(index) || index < 0 || index >= fact.a) return state;
-  if (removed.includes(index)) return { ...state, removed: removed.filter(berry => berry !== index) };
-  return storyReady(state) ? state : { ...state, removed: [...removed, index] };
+  const { fact, moved } = state;
+  if (!fact.story || state.outcome !== null || !Number.isInteger(index) || index < 0 || index >= storySlots(fact)) return state;
+  if (fact.type === "add" && index < fact.a) return state;
+  if (moved.includes(index)) return { ...state, moved: moved.filter(slot => slot !== index) };
+  return storyReady(state) ? state : { ...state, moved: [...moved, index] };
 }
 
 /** 孩子自己按「數一數」：之後答對算「提示後答對」。 */
@@ -299,12 +323,13 @@ export function perfectRound(results, level) {
  * 回合結束時記錄並判斷升級；回傳 { leveledUp, level }。
  * 這一回合目前關卡的題目全部一次答對就過關；或者跨回合累積，最近 6 題有 5 題一次答對也過關。
  */
-export function finishMathRound(math, results, day, { story = false } = {}) {
-  const level = story ? storyLevel : math.level;
+export function finishMathRound(math, results, day, { story = false, shop = false } = {}) {
+  const level = story ? storyLevel : shop ? addStoryLevel : math.level;
   const first = results.filter(item => item.outcome === "first").length;
-  math.rounds.push({ date: day, level, first, total: results.length, ...(story ? { story: true } : {}) });
+  math.rounds.push({ date: day, level, first, total: results.length, ...(story ? { story: true } : {}), ...(shop ? { shop: true } : {}) });
   if (math.rounds.length > roundLimit) math.rounds.splice(0, math.rounds.length - roundLimit);
-  if (story) return { leveledUp: false, level };
+  // 草莓故事和小商店是動手玩的額外玩法，只記回合，不影響關卡。
+  if (story || shop) return { leveledUp: false, level };
   const canLevelUp = level === math.unlocked && level < mathLevels.length - 1;
   if (canLevelUp && (perfectRound(results, level) || levelMastery(math, level).mastered)) {
     math.unlocked = level + 1;

@@ -2,12 +2,16 @@
 import {
   cards, cardBySymbol, createProgress, today, firstCards, makeReview, newCards,
   markLearned, recordRecall, skillLevel, exportProgress, parseProgress, validateProgress,
-  recordPractice, starsOn, dailyGoal, practiceSummary, recommendNewCount, stickerDays,
+  recordPractice, starsOn, dailyGoal, practiceSummary, recommendNewCount, stickerDays, awardStar,
 } from "./learning.js";
 import {
   practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, practiceFocus,
-  weekendQuestion, weekendGameCount as roundSize,
+  weekendQuestion, weekendGameCount as roundSize, solveQuestion,
 } from "./practice.js";
+import {
+  startMemory as newMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore,
+  shopCoins, makeShopRound, startShop, trayTotal, addCoin, removeCoin, useShopHint, payShop, shopSpeech,
+} from "./fun.js";
 import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
 import {
   pickChineseVoice, mandarinVoices, voiceQuality, voiceLabel, speakable, pictureQuestionSpeech, sayItSpeech,
@@ -15,7 +19,7 @@ import {
 import {
   mathStorageKey, mathLevels, mathRoundSize, createMathProgress, validateMath, equationText, mathQuestionSpeech,
   mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
-  makeStoryRound, storyReady, toggleStoryBerry,
+  makeStoryRound, storyReady, toggleStoryBerry, storyPad, storySlots,
   recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn, countedKinds,
 } from "./math.js";
 import { writeAll, readSaved } from "./storage.js";
@@ -55,6 +59,10 @@ const recovering = () => Boolean(broken.progress || broken.math);
 // 一回合數學的畫面狀態：{ facts, index, state, results }
 let mathPlay = null;
 let mathResult = null;
+// 翻牌配對：{ state, done, earned, justOpened }；數學小商店：{ items, index, state, results }
+let memoryPlay = null;
+let memoryTimer;
+let shopPlay = null;
 
 function inform(message, persistent = false) {
   clearTimeout(noticeTimer);
@@ -458,11 +466,11 @@ function homeView() {
       </button>
       <button class="home-tile sun" type="button" data-action="choose">
         <span class="tile-icon" aria-hidden="true">${icon("grid")}</span>
-        <span class="tile-copy"><strong>選玩法</strong><span>聽音、看圖、比一比，也能拼注音。</span></span>
+        <span class="tile-copy"><strong>選玩法</strong><span>戳泡泡、翻牌配對、描注音、家裡尋寶……</span></span>
       </button>
       <button class="home-tile coral" type="button" data-action="math">
         <span class="tile-icon math-icon" aria-hidden="true">1+2</span>
-        <span class="tile-copy"><strong>數學小遊戲</strong><span>數點點、玩草莓故事，練習 10 以內的加減。</span></span>
+        <span class="tile-copy"><strong>數學小遊戲</strong><span>數點點、草莓故事、小商店，練習 10 以內的加減。</span></span>
       </button>
       <button class="home-tile mint" type="button" data-action="progress">
         <span class="tile-icon" aria-hidden="true">${icon("book")}</span>
@@ -731,7 +739,7 @@ function questionCue(state) {
   if (question.kind === "picture") {
     return `<div class="cue">${button("listen", icon("sound") + prompt.cue, "soft", question.target)}</div>`;
   }
-  if (question.kind === "listen") {
+  if (question.kind === "listen" || question.kind === "bubble") {
     return `<div class="cue"><p class="cue-word">${prompt.cue}</p>${speakButton(prompt.cue, "聽線索")}</div>`;
   }
   return `<div class="cue"><p class="panel-copy">${prompt.cue}</p></div>`;
@@ -775,7 +783,8 @@ function resultCaption(state, earned) {
   const { question } = state;
   const target = question.kind === "tone" ? toneNames[question.answer] : question.steps ? question.prompt.reading : question.target;
   if (state.outcome === "shown") return "答案是 " + target + "，下次再找找看。";
-  const praise = state.outcome === "hint" ? "再想一次就找到了！" : praises[starsOn(progress, today()) % praises.length];
+  const firstPraise = { hunt: "找到寶物了！", trace: "描得好漂亮！" }[question.kind] ?? praises[starsOn(progress, today()) % praises.length];
+  const praise = state.outcome === "hint" ? (question.kind === "hunt" ? "看了提示也找到了！" : "再想一次就找到了！") : firstPraise;
   if (!earned) return praise + "就是 " + target;
   const count = starsOn(progress, today());
   if (count === dailyGoal) return `${praise}就是 ${target}。集滿 ${dailyGoal} 顆星，拿到今天的狐狸貼紙 🦊`;
@@ -794,10 +803,11 @@ function questionView() {
   const part = question.steps?.[state.step];
   const choices = part?.choices ?? question.choices;
   const correct = part?.target ?? question.answer ?? question.target;
-  const options = choices.map(symbol => {
+  const options = choices.map((symbol, index) => {
     const missed = state.misses.includes(symbol);
-    return `<button type="button" class="button game-option ${kind === "tone" ? "tone-option" : ""} ${done && symbol === correct ? "correct" : ""} ${missed ? "missed" : ""}"
-      data-action="guess" data-value="${symbol}" ${done || missed ? "disabled" : ""}>${kind === "tone" ? toneChoiceLabels[symbol] : symbol}</button>`;
+    const shape = kind === "tone" ? "tone-option" : kind === "bubble" ? "bubble" : "";
+    return `<button type="button" class="button game-option ${shape} ${done && symbol === correct ? "correct" : ""} ${missed ? "missed" : ""}"
+      data-action="guess" data-value="${symbol}" style="--i: ${index}" ${done || missed ? "disabled" : ""}>${kind === "tone" ? toneChoiceLabels[symbol] : symbol}</button>`;
   }).join("");
   const helpers = !done && state.misses.length
     ? `${cueVisible ? questionCue(state) : ""}
@@ -809,20 +819,273 @@ function questionView() {
       : activityHeader(practiceModes[kind].title, `玩一題 · ${stars}`)}
     ${round ? stepBar(round.index + 1, roundSize, "題") : ""}
     <div class="panel exercise-panel ${done && earned ? "celebrate" : ""}">
+      ${kind === "hunt" ? huntBody(question, cueVisible, done, caption) : kind === "trace" ? traceBody(question, done, caption) : `
       ${questionPrompt(question, state)}
       ${audioError ? `<div class="audio-error" role="alert">
         <p>聲音沒有播出來，可以請大人念一次。</p>
         <div class="actions">${button("retry-audio", "再試一次", "soft")}${button("swap-question", "換一題")}</div>
       </div>` : ""}
-      <div class="game-options" style="--option-count: ${choices.length}">${options}</div>
+      <div class="game-options ${kind === "bubble" ? "bubble-sky" : ""}" style="--option-count: ${choices.length}">${options}</div>
       <p class="game-message" role="status">${caption}</p>
-      ${helpers}
+      ${helpers}`}
       ${done ? (({ sayIt, extras }) => `${sayIt}<div class="actions next-row">${round
           ? (round.index + 1 < roundSize ? button("round-next", "下一題", "primary button-large") : button("round-end", "看今天的成果", "primary button-large"))
           : button("next-question", "再玩一題", "primary button-large") + button("choose", "換玩法") + button("home", "完成")}</div>${extras}`)(questionResult(question))
         : `<div class="actions skip-row">${button("skip", "跳過這題", "outline")}</div>`}
     </div>
   </section>`;
+}
+
+// 家裡尋寶：孩子把東西拿來，大人確認名字開頭的音對了就按「找到了」。
+function huntBody(question, cueVisible, done, caption) {
+  const symbol = question.target;
+  const ideas = question.prompt.ideas;
+  const said = ideas.map(idea => idea.replace(/（.*?）/g, "")).join("、");
+  return `<div class="big-symbol hunt-symbol">${symbol}</div>
+    <p class="question-text">去家裡找一樣東西，名字開頭是「${symbol}」的音，拿來給大人看！</p>
+    <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}</div>
+    ${cueVisible || done ? `<div class="cue"><p class="panel-copy">可以找找看：</p><p class="cue-word hunt-ideas">${ideas.join("、")}</p>
+      ${speakButton("可以找找看：" + said, "念給我聽")}</div>` : ""}
+    ${done ? `<p class="game-message" role="status">${caption}</p>` : `<p class="parent-line">大人確認：東西名字的第一個音是 ${symbol}，就按「找到了」。</p>
+    <div class="actions">${button("hunt-found", "找到了！", "primary button-large")}${cueVisible ? "" : button("cue", "想不到，給點提示", "soft")}</div>`}`;
+}
+
+// 描注音：淺色的字當底，孩子用手指描；描得夠完整就完成。筆順不檢查，請照課本教。
+const traceGoal = 0.82;
+
+function traceBody(question, done, caption) {
+  const { coverage } = practice.trace;
+  const symbol = question.target;
+  return `<p class="question-text">用手指照著淺色的「${symbol}」描一遍。</p>
+    <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}</div>
+    <div class="trace-pad ${done ? "done" : ""}"><canvas class="trace-canvas" role="img" aria-label="描寫 ${symbol} 的地方"></canvas></div>
+    <progress class="trace-meter" max="100" value="${done ? 100 : Math.round(Math.min(1, coverage / traceGoal) * 100)}" aria-label="描了多少"></progress>
+    <p class="game-message trace-message" role="status">${done ? caption : practice.trace.message ?? ""}</p>
+    ${done ? "" : `<div class="actions">${button("trace-clear", "擦掉重寫", "soft")}</div>
+    <p class="panel-copy">筆順請照課本或老師教的順序；這裡只看有沒有把整個字描完整。</p>`}`;
+}
+
+function glyphBox(ctx, symbol, size) {
+  const family = getComputedStyle(document.body).fontFamily;
+  ctx.font = `700 100px ${family}`;
+  const probe = ctx.measureText(symbol);
+  const extent = Math.max(probe.actualBoundingBoxLeft + probe.actualBoundingBoxRight,
+    probe.actualBoundingBoxAscent + probe.actualBoundingBoxDescent) || 70;
+  const fontSize = 100 * size * 0.66 / extent;
+  ctx.font = `700 ${fontSize}px ${family}`;
+  const m = ctx.measureText(symbol);
+  const width = m.actualBoundingBoxLeft + m.actualBoundingBoxRight;
+  const height = m.actualBoundingBoxAscent + m.actualBoundingBoxDescent;
+  return { x: (size - width) / 2 + m.actualBoundingBoxLeft, y: (size - height) / 2 + m.actualBoundingBoxAscent };
+}
+
+function drawGlyph(ctx, symbol, size, color, outline) {
+  ctx.save();
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const { x, y } = glyphBox(ctx, symbol, size);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineJoin = "round";
+  ctx.lineWidth = outline;
+  ctx.fillText(symbol, x, y);
+  if (outline) ctx.strokeText(symbol, x, y);
+  ctx.restore();
+}
+
+function drawInk(ctx, strokes, size, width, color) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = width;
+  for (const stroke of strokes) {
+    ctx.beginPath();
+    stroke.forEach(([x, y], i) => (i ? ctx.lineTo(x * size, y * size) : ctx.moveTo(x * size, y * size)));
+    if (stroke.length === 1) ctx.lineTo(stroke[0][0] * size + 0.1, stroke[0][1] * size);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// 用低解析度的畫布算三張遮罩：字、字加寬一圈（手指比較粗）、孩子畫到的地方。
+function traceMasks(symbol, strokes) {
+  const size = 96;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const read = () => {
+    const data = ctx.getImageData(0, 0, size, size).data;
+    const mask = new Uint8Array(size * size);
+    for (let i = 0; i < mask.length; i += 1) mask[i] = data[i * 4 + 3] > 40 ? 1 : 0;
+    ctx.clearRect(0, 0, size, size);
+    return mask;
+  };
+  drawGlyph(ctx, symbol, size, "#000", size * 0.025);
+  const guide = read();
+  drawGlyph(ctx, symbol, size, "#000", size * 0.16);
+  const allowed = read();
+  drawInk(ctx, strokes, size, size * 0.075, "#000");
+  return { guide, allowed, ink: read() };
+}
+
+function mountTrace() {
+  const canvas = app.querySelector(".trace-canvas");
+  if (!canvas) return;
+  const symbol = practice.state.question.target;
+  const size = canvas.clientWidth || 300;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = canvas.height = Math.round(size * ratio);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(ratio, ratio);
+  const paint = () => {
+    ctx.clearRect(0, 0, size, size);
+    drawGlyph(ctx, symbol, size, "#e3dbef", size * 0.025);
+    drawInk(ctx, practice.trace.strokes, size, size * 0.075, practice.state.outcome ? "#4f9a6a" : "#6139ac");
+  };
+  paint();
+  if (practice.state.outcome !== null) return;
+  let stroke = null;
+  const point = event => {
+    const box = canvas.getBoundingClientRect();
+    return [Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)),
+      Math.min(1, Math.max(0, (event.clientY - box.top) / box.height))];
+  };
+  canvas.addEventListener("pointerdown", event => {
+    event.preventDefault();
+    canvas.setPointerCapture?.(event.pointerId);
+    stroke = [point(event)];
+    practice.trace.strokes.push(stroke);
+    paint();
+  });
+  canvas.addEventListener("pointermove", event => {
+    if (!stroke) return;
+    event.preventDefault();
+    stroke.push(point(event));
+    paint();
+  });
+  const end = () => {
+    if (!stroke) return;
+    stroke = null;
+    checkTrace();
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+}
+
+function checkTrace() {
+  const { question } = practice.state;
+  const score = traceScore(traceMasks(question.target, practice.trace.strokes), { cover: traceGoal });
+  practice.trace.coverage = score.coverage;
+  if (score.passed) {
+    practice.state = solveQuestion(practice.state);
+    completePractice();
+    return;
+  }
+  practice.trace.message = score.outside > 0.3
+    ? "有些地方描到外面了，按「擦掉重寫」再試一次。"
+    : "很好，繼續把整個字描完！";
+  // 塗到外面太多時進度條不會滿，免得看起來像完成了。
+  const meter = app.querySelector(".trace-meter");
+  if (meter) meter.value = Math.round(Math.min(score.outside > 0.3 ? 0.9 : 1, score.coverage / traceGoal) * 100);
+  const message = app.querySelector(".trace-message");
+  if (message) message.textContent = practice.trace.message;
+}
+
+// ---- 翻牌配對 ----
+
+function memoryMessage(state) {
+  if (state.last === "match") {
+    const card = state.cards[state.matched.at(-1)];
+    const picture = state.cards.find(item => item.symbol === card.symbol && item.face === "picture");
+    return `找到一對！${picture.word}的${picture.focus}，就是 ${card.symbol}。`;
+  }
+  if (state.last === "miss") return "不是一對，記住它們在哪裡，等一下再來找！";
+  return "翻開兩張牌，把注音和圖配成一對。";
+}
+
+function memoryView() {
+  const { state, done, earned, justOpened } = memoryPlay;
+  const todayStars = starsOn(progress, today());
+  const stars = `今天的星星 <span class="mini-stars" aria-label="${todayStars} / ${dailyGoal} 顆">${starMeter(todayStars)}</span>`;
+  const pairs = state.matched.length / 2;
+  const total = state.cards.length / 2;
+  const cards = state.cards.map((card, i) => {
+    const matched = state.matched.includes(i);
+    const up = matched || state.open.includes(i);
+    const face = card.face === "symbol"
+      ? `<span class="memory-symbol">${card.symbol}</span>`
+      : `<img src="./${card.image}" alt="" width="120" height="120"><span class="memory-word">${card.word}</span>`;
+    const label = up ? (card.face === "symbol" ? `注音 ${card.symbol}` : card.word) : `第 ${i + 1} 張牌，還沒翻開`;
+    return `<button type="button" class="memory-card ${up ? "up" : ""} ${matched ? "matched" : ""} ${justOpened === i ? "flip-in" : ""}"
+      data-action="memory-flip" data-value="${i}" aria-label="${label}" ${matched || done ? "disabled" : ""}>
+      ${up ? face : '<span class="memory-back" aria-hidden="true">?</span>'}</button>`;
+  }).join("");
+  const doneCopy = !earned ? "全部配對完成！"
+    : todayStars === dailyGoal ? `全部配對完成！集滿 ${dailyGoal} 顆星，拿到今天的狐狸貼紙 🦊` : "全部配對完成！得到一顆星 ★";
+  return `<section class="activity">
+    ${activityHeader("翻牌配對", `配好 ${pairs} / ${total} 對 · ${stars}`)}
+    <div class="panel exercise-panel memory-panel ${done ? "celebrate" : ""}">
+      <p class="game-message" role="status">${done ? doneCopy : memoryMessage(state)}</p>
+      <div class="memory-grid">${cards}</div>
+      ${done ? `<div class="actions next-row">${button("memory-again", "再玩一局", "primary button-large")}${button("choose", "換玩法")}${button("home", "完成")}</div>`
+        : '<p class="panel-copy">翻到注音會播那個音，翻到圖會念出名字。</p>'}
+    </div>
+  </section>`;
+}
+
+function startMemoryGame() {
+  clearTimeout(memoryTimer);
+  const question = makeQuestion(progress, { kind: "memory", day: today() });
+  if (!question) return open("choose");
+  memoryPlay = { state: newMemory(question.cards), done: false, earned: false, justOpened: null };
+  open("memory");
+  speak("翻開兩張牌，把注音和圖配成一對。", 200);
+}
+
+function flipMemoryCard(value) {
+  const index = Number(value);
+  const before = memoryPlay.state;
+  const after = flipMemory(before, index);
+  if (after === before) return;
+  clearTimeout(memoryTimer);
+  memoryPlay.state = after;
+  memoryPlay.justOpened = index;
+  const card = after.cards[index];
+  if (after.last === "match") {
+    playChime();
+    speak(memoryMessage(after), 350);
+  } else if (card.face === "symbol") {
+    listen(card.symbol);
+  } else {
+    speak(card.word);
+  }
+  if (memoryDone(after)) return finishMemory();
+  render();
+  focusButton("memory-flip", String(index));
+  // 翻錯的兩張留 1.6 秒給他記位置，再自己蓋回去。
+  if (after.last === "miss") {
+    memoryTimer = setTimeout(() => {
+      if (screen !== "memory" || memoryPlay?.state !== after) return;
+      memoryPlay.state = closeMemory(after);
+      memoryPlay.justOpened = null;
+      render();
+      focusButton("memory-flip", String(index));
+    }, 1600);
+  }
+}
+
+function finishMemory() {
+  const day = today();
+  for (const { symbol, outcome } of memoryResults(memoryPlay.state)) {
+    recordPractice(progress, { kind: "memory", target: symbol, outcome, day, star: false });
+  }
+  memoryPlay.earned = awardStar(progress, day);
+  memoryPlay.done = true;
+  save();
+  render();
+  revealButton("memory-again");
+  speak("全部配對完成！", 1200);
 }
 
 // ---- 數學小遊戲 ----
@@ -881,32 +1144,47 @@ function mathHomeView() {
       <p class="panel-copy">一回合 ${mathRoundSize} 題，大約 3 分鐘。${played ? `今天已經玩了 ${played} 回合。` : ""}</p>
       <div class="actions">${button("math-start", icon("play") + "開始玩", "primary button-large")}</div>
     </div>
-    <button class="mode-tile story-tile" type="button" data-action="math-story">
-      <strong>草莓故事題</strong><span>動手拿走草莓，數數盤子裡還剩幾顆。</span>
-    </button>
+    <div class="extra-tiles">
+      <button class="mode-tile story-tile" type="button" data-action="math-story">
+        <strong>草莓故事題</strong><span>動手放進、吃掉草莓，數數盤子裡有幾顆。</span>
+      </button>
+      <button class="mode-tile shop-tile" type="button" data-action="shop-start">
+        <strong>小商店</strong><span>用 1 元和 5 元買東西，剛好付對錢。</span>
+      </button>
+    </div>
     <div class="mode-list">${tiles}</div>
     <p class="panel-copy">一回合裡這一關的題目全部一次答對，就會打開下一關；最近 6 題有 5 題一次答對也可以。已經打開的關卡都可以點進去玩。</p>
   </section>`;
 }
 
 function storyPlate(state, counting) {
-  const { fact, removed, outcome } = state;
+  const { fact, moved, outcome } = state;
   const ready = storyReady(state);
+  const adding = fact.type === "add";
   let number = 0;
-  const berries = Array.from({ length: fact.a }, (_, index) => {
-    const gone = removed.includes(index);
-    const counted = !gone && counting;
-    return `<button class="story-berry ${gone ? "gone" : ""}" type="button" data-action="story-berry" data-value="${index}"
-        aria-pressed="${gone}" aria-label="第 ${index + 1} 顆草莓" ${outcome || (ready && !gone) ? "disabled" : ""}>
-        <span class="berry-art" aria-hidden="true">${gone ? "✓" : "🍓"}</span>${counted ? `<b aria-hidden="true">${++number}</b>` : ""}
+  const berries = Array.from({ length: storySlots(fact) }, (_, index) => {
+    const touched = moved.includes(index);
+    // 吃掉題：點過的變成空盤；放進題：前 a 格本來就有，後面的空位點了才放進草莓。
+    const fixed = adding && index < fact.a;
+    const berry = adding ? fixed || touched : !touched;
+    const counted = berry && counting;
+    const label = fixed ? `原本的第 ${index + 1} 顆草莓` : adding ? (touched ? "放進去的草莓" : "空位") : `第 ${index + 1} 顆草莓`;
+    const art = berry ? "🍓" : adding ? "＋" : "✓";
+    return `<button class="story-berry ${berry ? "" : "gone"} ${adding && touched ? "added" : ""}" type="button" data-action="story-berry" data-value="${index}"
+        aria-pressed="${touched}" aria-label="${label}" ${outcome || fixed || (ready && !touched) ? "disabled" : ""}>
+        <span class="berry-art" aria-hidden="true">${art}</span>${counted ? `<b aria-hidden="true">${++number}</b>` : ""}
       </button>`;
   }).join("");
-  const instructions = ready ? `吃掉了 ${fact.b} 顆，數數看還剩幾顆。` : `再點 ${fact.b - removed.length} 顆草莓，把它們吃掉。`;
+  const left = fact.b - moved.length;
+  const instructions = adding
+    ? (ready ? `放進了 ${fact.b} 顆，數數看現在有幾顆。` : `再點 ${left} 個空位，放進草莓。`)
+    : (ready ? `吃掉了 ${fact.b} 顆，數數看還剩幾顆。` : `再點 ${left} 顆草莓，把它們吃掉。`);
+  const undo = adding ? "點放進去的草莓，可以拿回來。" : "點已吃掉的位置，可以放回那顆草莓。";
   return `<div class="story-board">
       <p class="story-instruction" role="status">${instructions}</p>
       <div class="story-plate" role="group" aria-label="草莓盤子">${berries}</div>
-      ${counting && !outcome ? `<p class="sr-only" role="status">一起數，盤子裡還有 ${number} 顆草莓。</p>` : ""}
-      ${outcome ? "" : '<p class="panel-copy">點已吃掉的位置，可以放回那顆草莓。</p>'}
+      ${counting && !outcome ? `<p class="sr-only" role="status">一起數，盤子裡有 ${number} 顆草莓。</p>` : ""}
+      ${outcome ? "" : `<p class="panel-copy">${undo}</p>`}
     </div>`;
 }
 
@@ -921,8 +1199,7 @@ function mathQuestionView() {
   const equation = equationText(fact, blank)
     .replace(blank, `<span class="math-blank ${done ? "filled" : ""}">${done ? fact.answer : "?"}</span>`);
   // 1～5、6～10 兩排，對齊十格框；0 放在最後一排。草莓題是 0～4、5～9 兩排。
-  const pad = answerPad(fact.level, { story: fact.story });
-  const keys = (fact.story ? pad : pad.sort((a, b) => (a || 11) - (b || 11))).map(n => {
+  const keys = (fact.story ? storyPad(fact) : answerPad(fact.level).sort((a, b) => (a || 11) - (b || 11))).map(n => {
     const missed = state.misses.includes(n);
     const correct = done && n === fact.answer;
     return `<button type="button" class="button math-key ${n === 0 && !fact.story ? "zero" : ""} ${correct ? "correct" : ""} ${missed ? "missed" : ""}"
@@ -951,24 +1228,118 @@ function mathQuestionView() {
 }
 
 function mathDoneView() {
-  const { results, leveledUp, level, story } = mathResult;
+  const { results, leveledUp, level, story, shop } = mathResult;
+  const extra = story || shop;
   const first = results.filter(item => item.outcome === "first").length;
   const stars = results.map(item =>
     `<span class="star ${item.outcome === "first" ? "on" : item.outcome === "hint" ? "half" : ""}" aria-hidden="true">★</span>`).join("");
   const mastery = levelMastery(math, math.level);
-  const next = !story && !leveledUp && math.level === math.unlocked && math.level < mathLevels.length - 1
+  const next = !extra && !leveledUp && math.level === math.unlocked && math.level < mathLevels.length - 1
     ? `<p class="panel-copy">再玩一回合，這一關的題目全部一次答對，就會打開下一關。（最近 6 題有 5 題一次答對也可以，現在是 ${mastery.answered} 題裡對 ${mastery.first} 題。）</p>` : "";
   const copy = leveledUp ? `打開第 ${level + 1} 關「${mathLevels[level].title}」！`
-    : first === results.length ? "全部一次就答對！" : `一次就答對 ${first} 題。${story ? "" : "答錯的題目下次會再出現。"}`;
+    : first === results.length ? (shop ? "每一樣都一次付對錢！" : "全部一次就答對！")
+      : `一次就答對 ${first} 題。${extra ? "" : "答錯的題目下次會再出現。"}`;
   return `<section class="activity">
-    ${activityHeader(leveledUp ? "升級了！" : "這回合完成！", story ? "草莓故事題" : "數學小遊戲")}
+    ${activityHeader(leveledUp ? "升級了！" : "這回合完成！", story ? "草莓故事題" : shop ? "小商店" : "數學小遊戲")}
     <div class="panel exercise-panel compact ${leveledUp ? "celebrate" : ""}">
       <p class="stars math-stars" aria-label="一次答對 ${first} / ${results.length} 題">${stars}</p>
       <p class="question-text game-message">${copy}</p>
       ${next}
-      <div class="actions">${button(story ? "math-story" : "math-start", icon("play") + "再玩一回合", "primary")}${button("home", "完成")}</div>
+      <div class="actions">${button(story ? "math-story" : shop ? "shop-start" : "math-start", icon("play") + "再玩一回合", "primary")}${button("math", "回數學")}${button("home", "完成")}</div>
     </div>
   </section>`;
+}
+
+// ---- 數學小商店 ----
+
+function coinsText(coins) {
+  const fives = coins.filter(coin => coin === 5).length;
+  const ones = coins.filter(coin => coin === 1).length;
+  return [fives ? `5 元 ${fives} 個` : "", ones ? `1 元 ${ones} 個` : ""].filter(Boolean).join("、");
+}
+
+function shopCaption(state) {
+  const { item, outcome, feedback, tray } = state;
+  if (outcome === "shown") return `店員幫你算：${item.price} 元可以給 ${coinsText(tray)}。`;
+  if (outcome === "hint") return `買到了！${item.price} 元剛剛好。`;
+  if (outcome === "first") return `買到${item.name}了！${coinsText(tray)}，剛好 ${item.price} 元。`;
+  if (feedback === "much") return "給太多了，點盤子上的錢拿回來一些。";
+  if (feedback === "little") return "還不夠喔，再放一些錢。";
+  return "";
+}
+
+function shopView() {
+  const { items, index, state } = shopPlay;
+  const { item, tray, outcome, helped, misses } = state;
+  const done = outcome !== null;
+  const total = trayTotal(state);
+  const counting = helped || misses > 0 || done;
+  const trayCoins = tray.map((coin, i) =>
+    `<button type="button" class="coin coin-${coin}" data-action="shop-remove" data-value="${i}" aria-label="拿回 ${coin} 元" ${done ? "disabled" : ""}>${coin}</button>`).join("");
+  const purse = shopCoins.map(coin =>
+    `<button type="button" class="coin coin-${coin} purse-coin" data-action="shop-coin" data-value="${coin}" aria-label="放 ${coin} 元" ${done || total + coin > 10 ? "disabled" : ""}>${coin}<small>元</small></button>`).join("");
+  const caption = shopCaption(state);
+  return `<section class="activity">
+    ${activityHeader("小商店", `數學 · 第 ${index + 1} / ${items.length} 樣`, "回數學", "math")}
+    ${stepBar(index + 1, items.length, "樣")}
+    <div class="panel exercise-panel shop-panel ${done && outcome !== "shown" ? "celebrate" : ""}">
+      <div class="shop-item">
+        <span class="shop-icon" aria-hidden="true">${item.icon}</span>
+        <p class="shop-name">${item.name}</p>
+        <p class="price-tag">${item.price} 元</p>
+        ${speakButton(shopSpeech(item), "再聽一次")}
+      </div>
+      <div class="shop-counter">
+      <div class="shop-tray ${trayCoins ? "" : "empty"}" role="group" aria-label="付錢的盤子">${trayCoins || "把錢放到這裡"}</div>
+      ${counting ? `<p class="shop-total" role="status">盤子上有 <strong>${total}</strong> 元</p>` : ""}
+      ${done ? `<div class="math-result">
+        <p class="game-message" role="status">${caption}</p>
+        <div class="actions">${index + 1 < items.length ? button("shop-next", "下一樣", "primary button-large") : button("shop-finish", "看成績", "primary button-large")}</div>
+      </div>` : `<div class="purse" aria-label="錢包">${purse}</div>
+      ${caption ? `<p class="game-message" role="status">${caption}</p>` : ""}
+      <div class="actions">${button("shop-pay", "付錢", "primary button-large", "", !tray.length)}${helped ? "" : button("shop-hint", "一起數一數", "soft")}</div>`}
+      </div>
+    </div>
+  </section>`;
+}
+
+function startShopRound() {
+  const items = makeShopRound();
+  shopPlay = { items, index: 0, state: startShop(items[0]), results: [] };
+  open("shop-play");
+  speak(shopSpeech(items[0]), 250);
+}
+
+function updateShop(state, focusAction, value) {
+  if (state === shopPlay.state) return;
+  shopPlay.state = state;
+  render();
+  if (focusAction) focusButton(focusAction, value);
+}
+
+function payShopNow() {
+  const after = payShop(shopPlay.state);
+  if (after === shopPlay.state) return;
+  shopPlay.state = after;
+  const caption = shopCaption(after);
+  if (after.outcome === null) {
+    render();
+    speak(caption);
+    return;
+  }
+  shopPlay.results.push({ key: after.item.name, level: 0, outcome: after.outcome });
+  if (after.outcome !== "shown") playChime();
+  speak(caption, after.outcome === "shown" ? 100 : 600);
+  render();
+  revealButton(shopPlay.index + 1 < shopPlay.items.length ? "shop-next" : "shop-finish");
+}
+
+function finishShop() {
+  const { results } = shopPlay;
+  mathResult = { results, shop: true, ...finishMathRound(math, results, today(), { shop: true }) };
+  saveMath();
+  shopPlay = null;
+  open("math-done");
 }
 
 function mathPanel() {
@@ -980,7 +1351,7 @@ function mathPanel() {
     return `<li>第 ${i + 1} 關 ${level.title}：${status}${trouble.length ? `；還會錯：<strong>${trouble.join("、")}</strong>` : ""}</li>`;
   }).join("");
   const rounds = math.rounds.slice(-5).reverse().map(round =>
-    `<li>${round.date} · ${round.story ? "草莓故事題" : `第 ${round.level + 1} 關`} · 一次答對 ${round.first} / ${round.total}</li>`).join("");
+    `<li>${round.date} · ${round.story ? "草莓故事題" : round.shop ? "小商店" : `第 ${round.level + 1} 關`} · 一次答對 ${round.first} / ${round.total}</li>`).join("");
   const picker = mathLevels.map((level, i) =>
     `<button type="button" class="button button-outline filter" data-action="math-set-level" data-value="${i}" aria-pressed="${math.level === i}" aria-label="第 ${i + 1} 關 ${level.title}">${i + 1}</button>`).join("");
   return `<section class="panel" aria-labelledby="math-title">
@@ -993,7 +1364,10 @@ function mathPanel() {
   </section>`;
 }
 
-const kindNames = { listen: "聽音", picture: "看圖", contrast: "比一比", blend: "拼注音", tone: "聲調" };
+const kindNames = {
+  listen: "聽音", bubble: "戳泡泡", picture: "看圖", memory: "翻牌", contrast: "比一比",
+  hunt: "尋寶", trace: "描寫", blend: "拼注音", tone: "聲調",
+};
 
 function gameLine(entry) {
   const summary = practiceSummary(entry);
@@ -1097,7 +1471,9 @@ function render() {
     summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
     "challenge-intro": challengeIntroView, challenge: challengeView, "challenge-done": challengeDoneView,
     math: mathHomeView, "math-play": mathQuestionView, "math-done": mathDoneView,
+    memory: memoryView, "shop-play": shopView,
   })[screen]();
+  if (screen === "play" && practice?.kind === "trace") mountTrace();
 }
 
 function startWeekend() {
@@ -1202,6 +1578,9 @@ function announceQuestion() {
   const { question } = practice.state;
   if (question.kind === "picture") speak(pictureQuestionSpeech(question.prompt));
   else if (question.prompt.speech) speak(question.prompt.speech);
+  else if (question.kind === "bubble") listenQuestion();
+  else if (question.kind === "hunt") speak("去家裡找一樣東西，名字開頭是這個音，拿來給大人看！");
+  else if (question.kind === "trace") speak("用手指照著淺色的字描一遍。");
 }
 
 function endRound() {
@@ -1220,6 +1599,7 @@ function startPractice(kind, followUp) {
     return;
   }
   practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
+  if (kind === "trace") practice.trace = { strokes: [], coverage: 0, message: null, cleared: 0 };
   open("play");
   announceQuestion();
 }
@@ -1410,7 +1790,19 @@ const actions = {
   weekend: startWeekend,
   play: () => startPractice("listen", false),
   choose: () => open("choose"),
-  mode: kind => startPractice(kind, false),
+  mode: kind => (kind === "memory" ? startMemoryGame() : startPractice(kind, false)),
+  "memory-flip": flipMemoryCard,
+  "memory-again": startMemoryGame,
+  "hunt-found": () => {
+    const after = solveQuestion(practice.state, practice.cueVisible);
+    if (after === practice.state) return;
+    practice.state = after;
+    completePractice();
+  },
+  "trace-clear": () => {
+    practice.trace = { strokes: [], coverage: 0, message: null, cleared: practice.trace.cleared + 1 };
+    render();
+  },
   "next-question": () => startPractice(practice.kind, true),
   "swap-question": () => practice.round
     ? roundQuestion(practice.round.index)
@@ -1422,7 +1814,7 @@ const actions = {
   cue: () => {
     practice.cueVisible = true;
     render();
-    focusButton(["picture", "blend"].includes(practice.kind) ? "listen" : "show-answer");
+    focusButton(["picture", "blend"].includes(practice.kind) ? "listen" : practice.kind === "hunt" ? "hunt-found" : "show-answer");
   },
   listen,
   "listen-question": listenQuestion,
@@ -1449,6 +1841,22 @@ const actions = {
   math: () => open("math"),
   "math-start": () => startMathRound(),
   "math-story": () => startMathRound(true),
+  "shop-start": startShopRound,
+  "shop-coin": value => updateShop(addCoin(shopPlay.state, Number(value)), "shop-coin", value),
+  "shop-remove": value => updateShop(removeCoin(shopPlay.state, Number(value))),
+  "shop-hint": () => {
+    updateShop(useShopHint(shopPlay.state));
+    speak(`盤子上有 ${trayTotal(shopPlay.state)} 元。`);
+  },
+  "shop-pay": payShopNow,
+  "shop-say": () => speak(shopSpeech(shopPlay.state.item)),
+  "shop-next": () => {
+    shopPlay.index += 1;
+    shopPlay.state = startShop(shopPlay.items[shopPlay.index]);
+    open("shop-play");
+    speak(shopSpeech(shopPlay.state.item), 250);
+  },
+  "shop-finish": finishShop,
   "story-berry": value => {
     const state = toggleStoryBerry(mathPlay.state, Number(value));
     if (state === mathPlay.state) return;
