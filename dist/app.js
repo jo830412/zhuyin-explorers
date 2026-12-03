@@ -9,12 +9,13 @@ import {
   weekendQuestion, weekendGameCount as roundSize, solveQuestion,
 } from "./practice.js";
 import {
-  startMemory as newMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore,
+  startMemory as newMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore, startTraceInput, traceInput,
   shopCoins, makeShopRound, startShop, trayTotal, addCoin, removeCoin, useShopHint, payShop, shopSpeech,
 } from "./fun.js";
 import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
 import {
   pickChineseVoice, mandarinVoices, voiceQuality, voiceLabel, speakable, pictureQuestionSpeech, sayItSpeech,
+  practiceRetrySpeech, practiceAnswerFeedback,
 } from "./speech.js";
 import {
   mathStorageKey, mathLevels, mathRoundSize, createMathProgress, validateMath, equationText, mathQuestionSpeech,
@@ -806,7 +807,7 @@ function questionView() {
   const done = state.outcome !== null;
   const caption = done
     ? resultCaption(state, earned)
-    : state.misses.length ? (kind === "picture" ? "再想一想，或一起找找看。" : "再聽一次，或一起找找看。") : "";
+    : state.misses.length ? practiceRetrySpeech(question, state.step ?? 0) : "";
   const part = question.steps?.[state.step];
   const choices = part?.choices ?? question.choices;
   const correct = part?.target ?? question.answer ?? question.target;
@@ -818,7 +819,7 @@ function questionView() {
   }).join("");
   const helpers = !done && state.misses.length
     ? `${cueVisible ? questionCue(state) : ""}
-      <div class="actions">${cueVisible ? "" : button("cue", "一起找找看", "soft")}${button("show-answer", "看看答案")}</div>`
+      <div class="actions">${state.misses.length > 1 && canSpeak() ? button("retry-hint", icon("sound") + "再聽提示", "soft button-speak") : ""}${cueVisible ? "" : button("cue", "一起找找看", "soft")}${button("show-answer", "看看答案")}</div>`
     : "";
   return `<section class="activity">
     ${round
@@ -826,12 +827,9 @@ function questionView() {
       : activityHeader(practiceModes[kind].title, `玩一題 · ${stars}`)}
     ${round ? stepBar(round.index + 1, roundSize, "題") : ""}
     <div class="panel exercise-panel ${done && earned ? "celebrate" : ""}">
-      ${kind === "hunt" ? huntBody(question, cueVisible, done, caption) : kind === "trace" ? traceBody(question, done, caption) : `
+      ${kind === "hunt" ? huntBody(question, cueVisible, done, caption, audioError) : kind === "trace" ? traceBody(question, done, caption, audioError) : `
       ${questionPrompt(question, state)}
-      ${audioError ? `<div class="audio-error" role="alert">
-        <p>聲音沒有播出來，可以請大人念一次。</p>
-        <div class="actions">${button("retry-audio", "再試一次", "soft")}${button("swap-question", "換一題")}</div>
-      </div>` : ""}
+      ${audioErrorNotice(audioError)}
       <div class="game-options ${kind === "bubble" ? "bubble-sky" : ""}" style="--option-count: ${choices.length}">${options}</div>
       <p class="game-message" role="status">${caption}</p>
       ${helpers}`}
@@ -844,13 +842,15 @@ function questionView() {
 }
 
 // 家裡尋寶：孩子把東西拿來，大人確認名字開頭的音對了就按「找到了」。
-function huntBody(question, cueVisible, done, caption) {
+// 聽音失敗時顯示共用提示；提示有沒有展開（cueVisible）和是否已找到都不受影響。
+function huntBody(question, cueVisible, done, caption, audioError) {
   const symbol = question.target;
   const ideas = question.prompt.ideas;
   const said = ideas.map(idea => idea.replace(/（.*?）/g, "")).join("、");
   return `<div class="big-symbol hunt-symbol">${symbol}</div>
     <p class="question-text">去家裡找一樣東西，名字開頭是「${symbol}」的音，拿來給大人看！</p>
     <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}</div>
+    ${audioErrorNotice(audioError)}
     ${cueVisible || done ? `<div class="cue"><p class="panel-copy">可以找找看：</p><p class="cue-word hunt-ideas">${ideas.join("、")}</p>
       ${speakButton("可以找找看：" + said, "念給我聽")}</div>` : ""}
     ${done ? `<p class="game-message" role="status">${caption}</p>` : `<p class="parent-line">大人確認：東西名字的第一個音是 ${symbol}，就按「找到了」。</p>
@@ -862,10 +862,20 @@ const traceGoal = 0.82;
 const traceSpillLimit = 0.3;
 const traceInkWidth = 0.075;
 
-function traceBody(question, done, caption) {
+// 聲音播放失敗時的提示：請大人念、再試一次或換一題。
+function audioErrorNotice(audioError) {
+  return audioError ? `<div class="audio-error" role="alert">
+        <p>聲音沒有播出來，可以請大人念一次。</p>
+        <div class="actions">${button("retry-audio", "再試一次", "soft")}${button("swap-question", "換一題")}</div>
+      </div>` : "";
+}
+
+// 聽音失敗跳出提示時畫面會重繪：已描好的筆畫、進度條和訊息都留在 practice.trace，不會被清掉或判分。
+function traceBody(question, done, caption, audioError) {
   const symbol = question.target;
   return `<p class="question-text">用手指照著淺色的「${symbol}」描一遍。</p>
     <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}${done ? "" : button("trace-clear", "擦掉重寫", "soft")}</div>
+    ${audioErrorNotice(audioError)}
     <div class="trace-pad ${done ? "done" : ""}"><canvas class="trace-canvas" role="img" aria-label="描寫 ${symbol} 的地方"></canvas></div>
     <progress class="trace-meter" max="100" value="${done ? 100 : practice.trace.meter}" aria-label="描了多少"></progress>
     <p class="game-message trace-message" role="status">${done ? caption : practice.trace.message ?? ""}</p>
@@ -942,6 +952,9 @@ function mountTrace() {
   const canvas = app.querySelector(".trace-canvas");
   if (!canvas) return;
   const symbol = practice.state.question.target;
+  const trace = practice.trace;
+  // 畫布重建時（例如聲音播放失敗跳出提示），舊畫布上沒畫完的半筆丟掉，完成的筆畫保留。
+  if (trace.input.active !== null) ({ input: trace.input, strokes: trace.strokes } = traceInput(trace.input, trace.strokes, { type: "cancel", id: trace.input.active }));
   const size = canvas.clientWidth || 300;
   const ratio = window.devicePixelRatio || 1;
   canvas.width = canvas.height = Math.round(size * ratio);
@@ -950,36 +963,40 @@ function mountTrace() {
   const paint = () => {
     ctx.clearRect(0, 0, size, size);
     drawGlyph(ctx, symbol, size, "#e3dbef", size * 0.025);
-    drawInk(ctx, practice.trace.strokes, size, size * traceInkWidth, practice.state.outcome ? "#4f9a6a" : "#6139ac");
+    drawInk(ctx, trace.strokes, size, size * traceInkWidth, practice.state.outcome ? "#4f9a6a" : "#6139ac");
   };
   paint();
   if (practice.state.outcome !== null) return;
-  let stroke = null;
   const point = event => {
     const box = canvas.getBoundingClientRect();
     return [Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)),
       Math.min(1, Math.max(0, (event.clientY - box.top) / box.height))];
   };
-  canvas.addEventListener("pointerdown", event => {
-    event.preventDefault();
-    canvas.setPointerCapture?.(event.pointerId);
-    stroke = [point(event)];
-    practice.trace.strokes.push(stroke);
+  // 一次只跟一根手指（或一支觸控筆）：其他手指按下、移動、抬起都不理，見 fun.js 的 traceInput。
+  const handle = type => event => {
+    if (type !== "cancel") event.preventDefault();
+    // 已經換題、擦掉重寫或畫布被換掉：這個舊畫布的事件不再算。
+    if (practice?.trace !== trace || !canvas.isConnected || practice.state.outcome !== null) return;
+    if (type === "down" && event.button > 0) return;
+    const result = traceInput(trace.input, trace.strokes, {
+      type, id: event.pointerId, pointerType: event.pointerType, isPrimary: event.isPrimary,
+      point: type === "cancel" ? null : point(event),
+    });
+    if (!result.effect) return;
+    trace.input = result.input;
+    trace.strokes = result.strokes;
+    if (result.effect === "start") {
+      try { canvas.setPointerCapture?.(event.pointerId); } catch { /* 拿不到捕捉也照樣畫，抬起時一樣判分 */ }
+    }
     paint();
-  });
-  canvas.addEventListener("pointermove", event => {
-    if (!stroke) return;
-    event.preventDefault();
-    stroke.push(point(event));
-    paint();
-  });
-  const end = () => {
-    if (!stroke) return;
-    stroke = null;
-    checkTrace();
+    if (result.effect === "score") checkTrace();
   };
-  canvas.addEventListener("pointerup", end);
-  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("pointerdown", handle("down"));
+  canvas.addEventListener("pointermove", handle("move"));
+  canvas.addEventListener("pointerup", handle("up"));
+  // 系統取消或失去捕捉：只丟掉正在畫的半筆，不判分。正常抬起後的失去捕捉會被忽略。
+  canvas.addEventListener("pointercancel", handle("cancel"));
+  canvas.addEventListener("lostpointercapture", handle("cancel"));
 }
 
 function checkTrace() {
@@ -1613,7 +1630,7 @@ function startPractice(kind, followUp) {
     return;
   }
   practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
-  if (kind === "trace") practice.trace = { strokes: [], meter: 0, message: null, cleared: 0 };
+  if (kind === "trace") practice.trace = { strokes: [], input: startTraceInput(), meter: 0, message: null, cleared: 0 };
   open("play");
   announceQuestion();
 }
@@ -1648,10 +1665,20 @@ function completePractice() {
   if (practice.round && practice.earned && summary?.games) summary.games.push(state.question.target);
   save();
   if (practice.earned) playChime();
-  // 他還不識字，用語音請他開口念；等提示音結束再說。
-  const words = sayItSpeech[state.outcome];
-  const example = kind === "blend" ? `${state.question.prompt.focus}。` : kind === "tone" ? `${state.question.prompt.speech}。` : "";
-  speak(example + words, practice.earned ? 650 : 150);
+  if (state.outcome === "shown") {
+    // 看答案：單一注音播教育部錄音，拼注音和聲調念例詞（聲調再說走向）。只播這一則。
+    const answer = practiceAnswerFeedback(state.question);
+    if (answer.symbol) listen(answer.symbol);
+    else {
+      if (sound) sound.pause();
+      speak(answer.text, 150);
+    }
+  } else {
+    // 他還不識字，用語音請他開口念；等提示音結束再說。
+    const words = sayItSpeech[state.outcome];
+    const example = kind === "blend" ? `${state.question.prompt.focus}。` : kind === "tone" ? `${state.question.prompt.speech}。` : "";
+    speak(example + words, practice.earned ? 650 : 150);
+  }
   // 雙音答錯過的那一對，下一題優先再出。
   practice.retry = kind === "contrast" && state.outcome !== "first" ? state.question.prompt.pair : null;
   render();
@@ -1668,16 +1695,28 @@ function guess(symbol) {
     return;
   }
   if (after.step !== before.step) {
+    // 換下一格：上一格還沒念完的提示停掉。
+    if (sound) sound.pause();
+    stopSpeech();
     practice.cueVisible = false;
     practice.audioError = false;
     render();
     focusButton("guess");
     return;
   }
+  // 這一格第一次答錯：自動念一句短提示，請他再選一次。之後要再聽就按「再聽提示」。
+  if (after.misses.length === 1) speakRetry();
   render();
   // 答錯後出現「一起找找看／看看答案」，畫面矮時先捲到看得到它們。
   app.querySelector('.exercise-panel [data-action="show-answer"]')?.scrollIntoView({ block: "nearest" });
   focusButton(practice.state.question.prompt.audio ? "listen-question" : "cue");
+}
+
+// 答錯後的短提示（和畫面上的狀態文字同一句）。先停掉正在播的錄音，免得兩個聲音疊在一起。
+function speakRetry() {
+  const { state } = practice;
+  if (sound) sound.pause();
+  speak(practiceRetrySpeech(state.question, state.step ?? 0));
 }
 
 function showAnswer() {
@@ -1719,7 +1758,7 @@ function listen(symbol) {
   const card = cardBySymbol[symbol];
   if (!card) return;
   if (screen === "play" && practice) {
-    playClip(card.audio, showAudioError);
+    playClip(card.audio, audioErrorFor(practice));
     return;
   }
   playClip(card.audio, () => inform("發音暫時無法播放，可以請大人念一次。"));
@@ -1732,7 +1771,15 @@ function listenQuestion() {
     practice.audioError = false;
     render();
   }
-  playClip(audio, showAudioError);
+  playClip(audio, audioErrorFor(practice));
+}
+
+// 播放失敗的通知只給發出請求的那一題（同一格）；已經換題或換格就不理它。
+function audioErrorFor(owner) {
+  const step = owner.state.step;
+  return () => {
+    if (practice === owner && practice.state.step === step) showAudioError();
+  };
 }
 
 function showAudioError() {
@@ -1814,7 +1861,7 @@ const actions = {
     completePractice();
   },
   "trace-clear": () => {
-    practice.trace = { strokes: [], meter: 0, message: null, cleared: practice.trace.cleared + 1 };
+    practice.trace = { strokes: [], input: startTraceInput(), meter: 0, message: null, cleared: practice.trace.cleared + 1 };
     render();
   },
   "next-question": () => startPractice(practice.kind, true),
@@ -1834,6 +1881,7 @@ const actions = {
   },
   listen,
   "listen-question": listenQuestion,
+  "retry-hint": speakRetry,
   hint: () => {
     progress.draft.hintVisible = true;
     save();

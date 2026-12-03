@@ -5,7 +5,7 @@ import { createProgress, markLearned, recordPractice, starsOn, awardStar } from 
 import { makeQuestion, practiceAvailability, startQuestion, solveQuestion, answerQuestion } from "../dist/practice.js";
 import { huntIdeas } from "../dist/practice-content.js";
 import {
-  startMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore,
+  startMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore, startTraceInput, traceInput,
   shopItems, makeShopRound, startShop, addCoin, removeCoin, trayTotal, payShop, useShopHint, exactCoins,
 } from "../dist/fun.js";
 
@@ -154,6 +154,82 @@ test("tracing gives coverage tolerance to a centered stroke without excusing ink
   assert.deepEqual(spilled, { coverage: 1, outside: 0.4, passed: false });
 });
 
+// 依序餵事件，回傳最後狀態和每一步的 effect。
+function feed(events, start = { input: startTraceInput(), strokes: [] }) {
+  let { input, strokes } = start;
+  const effects = [];
+  for (const event of events) {
+    const result = traceInput(input, strokes, { pointerType: "touch", isPrimary: true, point: [0, 0], ...event });
+    ({ input, strokes } = result);
+    effects.push(result.effect);
+  }
+  return { input, strokes, effects };
+}
+const A = (type, x, y) => ({ type, id: 1, point: [x, y] });
+const B = (type, x, y) => ({ type, id: 2, isPrimary: false, point: [x, y] });
+
+test("a second finger cannot add to, steal or end the first finger's stroke", () => {
+  const run = feed([
+    A("down", 0.1, 0.1), A("move", 0.2, 0.1),
+    B("down", 0.9, 0.9), A("move", 0.3, 0.1), B("move", 0.8, 0.8), B("up", 0.8, 0.8),
+    A("move", 0.4, 0.1), A("up", 0.4, 0.1),
+  ]);
+  assert.deepEqual(run.strokes, [[[0.1, 0.1], [0.2, 0.1], [0.3, 0.1], [0.4, 0.1]]], "只有第一指的一筆，點都在");
+  assert.deepEqual(run.effects, ["start", "paint", null, "paint", null, null, "paint", "score"]);
+  assert.equal(run.effects.filter(effect => effect === "score").length, 1, "第一指抬起只判分一次");
+  assert.equal(run.input.active, null);
+});
+
+test("lifting the finger scores once; a later lost capture or repeated lift does nothing", () => {
+  const run = feed([A("down", 0.1, 0.1), A("move", 0.2, 0.2), A("up", 0.2, 0.2), A("cancel"), A("up"), A("move", 0.5, 0.5)]);
+  assert.deepEqual(run.effects, ["start", "paint", "score", null, null, null]);
+  assert.equal(run.strokes.length, 1);
+});
+
+test("a cancelled stroke drops only the half stroke, keeps finished ones, and the next stroke works", () => {
+  const run = feed([
+    A("down", 0.1, 0.1), A("move", 0.2, 0.1), A("up", 0.2, 0.1),
+    { type: "down", id: 3, point: [0.5, 0.5] }, { type: "move", id: 3, point: [0.6, 0.6] }, { type: "cancel", id: 3 },
+    { type: "down", id: 4, point: [0.7, 0.7] }, { type: "up", id: 4 },
+  ]);
+  assert.deepEqual(run.effects, ["start", "paint", "score", "start", "paint", "discard", "start", "score"]);
+  assert.deepEqual(run.strokes, [[[0.1, 0.1], [0.2, 0.1]], [[0.7, 0.7]]]);
+  const other = feed([A("down", 0.1, 0.1), { type: "cancel", id: 9 }]);
+  assert.equal(other.strokes.length, 1, "別的手指取消不影響正在畫的這筆");
+  assert.equal(other.input.active, 1);
+});
+
+test("pen and finger do not take over each other's stroke", () => {
+  const pen = (type, x, y) => ({ type, id: 7, pointerType: "pen", point: [x, y] });
+  const palm = { type: "down", id: 8, pointerType: "touch", isPrimary: true, point: [0.9, 0.9] };
+  const penFirst = feed([pen("down", 0.1, 0.1), palm, { ...palm, type: "move", point: [0.8, 0.8] }, pen("move", 0.2, 0.2), { ...palm, type: "up" }, pen("up")]);
+  assert.deepEqual(penFirst.strokes, [[[0.1, 0.1], [0.2, 0.2]]]);
+  assert.equal(penFirst.effects.filter(effect => effect === "score").length, 1);
+  const fingerFirst = feed([A("down", 0.1, 0.1), pen("down", 0.5, 0.5), pen("move", 0.6, 0.6), A("move", 0.2, 0.2), A("up")]);
+  assert.deepEqual(fingerFirst.strokes, [[[0.1, 0.1], [0.2, 0.2]]]);
+});
+
+test("if a lift was missed, the next first touch of the same kind starts over instead of locking out", () => {
+  const run = feed([
+    A("down", 0.1, 0.1), A("up", 0.1, 0.1),
+    { type: "down", id: 5, point: [0.3, 0.3] }, { type: "move", id: 5, point: [0.4, 0.4] }, // 這一筆的抬起沒收到
+    { type: "down", id: 6, point: [0.6, 0.6] }, { type: "up", id: 6 },
+  ]);
+  assert.deepEqual(run.strokes, [[[0.1, 0.1]], [[0.6, 0.6]]], "卡住的半筆丟掉，新的一筆照常畫");
+  assert.deepEqual(run.effects.slice(-2), ["start", "score"]);
+});
+
+test("ignored events hand back the very same state", () => {
+  const input = startTraceInput();
+  const strokes = [];
+  for (const type of ["move", "up", "cancel"]) {
+    const result = traceInput(input, strokes, { type, id: 1, point: [0, 0] });
+    assert.equal(result.input, input);
+    assert.equal(result.strokes, strokes);
+    assert.equal(result.effect, null);
+  }
+});
+
 test("tracing works with any learned sound", () => {
   const q = makeQuestion(learned(["ㄅ"]), { kind: "trace", day, random: () => 0 });
   assert.equal(q.target, "ㄅ");
@@ -211,6 +287,50 @@ test("the tray never holds more than ten dollars", () => {
   let state = startShop(shopItems[0]);
   state = addCoin(addCoin(state, 5), 5);
   assert.equal(addCoin(state, 1), state);
+});
+
+test("the trace and hunt screens show the shared sound-failed notice with retry", () => {
+  const app = readFileSync(new URL("app.js", dist), "utf8");
+  const body = source => {
+    const start = app.indexOf(`function ${source}(`);
+    assert.ok(start >= 0, source + " 存在");
+    return app.slice(start, app.indexOf("\n}\n", start));
+  };
+  // 共用提示保有「再試一次」與「換一題」。
+  const notice = body("audioErrorNotice");
+  assert.match(notice, /role="alert"/);
+  assert.match(notice, /"retry-audio"/);
+  assert.match(notice, /"swap-question"/);
+  // 描注音畫面把播放失敗的狀態接進共用提示；其他選擇題也用同一個。
+  assert.match(body("traceBody"), /\$\{audioErrorNotice\(audioError\)\}/);
+  assert.match(body("questionView"), /traceBody\(question, done, caption, audioError\)/);
+  assert.match(body("questionView"), /\$\{audioErrorNotice\(audioError\)\}/);
+  // 家裡尋寶也接上同一個提示。
+  assert.match(body("huntBody"), /\$\{audioErrorNotice\(audioError\)\}/);
+  assert.match(body("questionView"), /huntBody\(question, cueVisible, done, caption, audioError\)/);
+  // 重繪時只丟掉沒畫完的半筆（cancel 不判分），已完成的筆畫保留。
+  assert.match(body("mountTrace"), /type: "cancel"/);
+});
+
+test("a canvas rebuild mid-stroke keeps finished strokes and does not score", () => {
+  let input = startTraceInput();
+  let strokes = [];
+  const feed = event => {
+    const result = traceInput(input, strokes, event);
+    input = result.input;
+    strokes = result.strokes;
+    return result.effect;
+  };
+  feed({ type: "down", id: 1, pointerType: "touch", isPrimary: true, point: [0.2, 0.2] });
+  feed({ type: "move", id: 1, pointerType: "touch", isPrimary: true, point: [0.4, 0.2] });
+  assert.equal(feed({ type: "up", id: 1, pointerType: "touch", isPrimary: true, point: [0.5, 0.2] }), "score");
+  const finished = strokes;
+  feed({ type: "down", id: 2, pointerType: "touch", isPrimary: true, point: [0.2, 0.6] });
+  feed({ type: "move", id: 2, pointerType: "touch", isPrimary: true, point: [0.4, 0.6] });
+  // 播放失敗跳出提示 → 重繪 → mountTrace 送出 cancel。
+  assert.notEqual(feed({ type: "cancel", id: input.active, point: null }), "score");
+  assert.equal(input.active, null);
+  assert.deepEqual(strokes, finished);
 });
 
 test("the new game module ships with the offline cache", () => {

@@ -51,6 +51,47 @@ export function pictureQuestionSpeech(prompt) {
   return `${prompt.word}的${prompt.focus}。${prompt.focus}，${prompt.position ?? "開頭"}的音是哪一個？`;
 }
 
+/** 四個聲調的名稱、走向箭頭和給孩子聽的描述。第二階段的聲調圖解也用這份。 */
+export const toneGuides = {
+  1: { name: "一聲", arrow: "→", description: "平平的" },
+  2: { name: "二聲", arrow: "↗", description: "往上" },
+  3: { name: "三聲", arrow: "↘↗", description: "先低再上來" },
+  4: { name: "四聲", arrow: "↘", description: "往下" },
+};
+
+/**
+ * 第一次答錯時念的短提示，請孩子再選一次。step 是拼注音目前在第幾格（從 0 開始）。
+ * 例如「聽聽看，斑馬的斑。再選一次。」「再聽聽，選第 2 個音。」
+ */
+export function practiceRetrySpeech(question, step = 0) {
+  const prompt = question.prompt ?? {};
+  switch (question.kind) {
+    case "blend": return `再聽聽，選第 ${step + 1} 個音。`;
+    case "tone": return prompt.speech ? `留意聲音怎麼走。再聽一次：${speakable(prompt.speech)}。` : "留意聲音怎麼走。再聽一次。";
+    case "contrast": return "再聽一次，想想嘴巴怎麼動。";
+    case "picture": return `再想一想。${pictureQuestionSpeech(prompt)}`;
+    case "listen":
+    case "bubble": return prompt.cue ? `聽聽看，${speakable(prompt.cue)}。再選一次。` : "再聽一次，再選一次。";
+    default: return "再試一次。";
+  }
+}
+
+/**
+ * 按「看看答案」之後的示範：單一注音回傳 { symbol }，交給教育部錄音播放；
+ * 拼注音和聲調回傳 { text }，用華語朗讀（已去掉注音符號）。
+ */
+export function practiceAnswerFeedback(question) {
+  const prompt = question.prompt ?? {};
+  if (question.kind === "blend") {
+    return { text: speakable(`${prompt.word}的${prompt.focus}。${sayItSpeech.shown}`) };
+  }
+  if (question.kind === "tone") {
+    const guide = toneGuides[question.answer];
+    return { text: speakable(`${prompt.speech}，是${guide.name}，聲音${guide.description}。我們一起念一次。`) };
+  }
+  return { symbol: question.target };
+}
+
 export const sayItSpeech = {
   first: "答對了！換你大聲念一次。",
   hint: "找到了！換你大聲念一次。",

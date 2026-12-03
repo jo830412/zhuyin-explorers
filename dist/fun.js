@@ -73,6 +73,39 @@ export function traceScore({ guide, allowed, ink, coverageInk = ink }, { cover =
   return { coverage, outside, passed: coverage >= cover && outside <= spill };
 }
 
+/**
+ * 描注音的手指／觸控筆輸入。一次只畫一筆：哪根手指先按下，這一筆就只跟著它。
+ * 正在畫的那一筆永遠是 strokes 的最後一筆。
+ */
+export const startTraceInput = () => ({ active: null, pointerType: null });
+
+/**
+ * event：{ type: "down" | "move" | "up" | "cancel", id, pointerType, isPrimary, point: [x, y] }。
+ * cancel 包含系統取消（pointercancel）和失去捕捉（lostpointercapture）。
+ * 回傳 { input, strokes, effect }，effect 是 null（不理它）、"start"、"paint"、"score"（抬起，判分一次）
+ * 或 "discard"（取消，只丟掉正在畫的半筆，先前完成的筆畫保留）。不理的事件原樣回傳同一個 input 和 strokes。
+ */
+export function traceInput(input, strokes, event) {
+  const ignored = { input, strokes, effect: null };
+  const { type, id } = event;
+  if (type === "down") {
+    if (input.active !== null) {
+      if (id === input.active) return ignored;
+      // 同一種輸入又有「第一根」按下：表示上一筆的抬起沒收到，丟掉那半筆，從這裡重新開始。
+      // 其他手指（不是第一根），或觸控筆畫著時手掌、手指碰到（種類不同），都不理。
+      if (!(event.isPrimary && event.pointerType === input.pointerType)) return ignored;
+      strokes = strokes.slice(0, -1);
+    }
+    return { input: { active: id, pointerType: event.pointerType ?? null }, strokes: [...strokes, [event.point]], effect: "start" };
+  }
+  if (input.active === null || id !== input.active) return ignored;
+  const last = strokes.length - 1;
+  if (type === "move") return { input, strokes: [...strokes.slice(0, last), [...strokes[last], event.point]], effect: "paint" };
+  if (type === "up") return { input: startTraceInput(), strokes, effect: "score" };
+  if (type === "cancel") return { input: startTraceInput(), strokes: strokes.slice(0, last), effect: "discard" };
+  return ignored;
+}
+
 // ---- 數學小商店 ----
 
 export const shopItems = [
