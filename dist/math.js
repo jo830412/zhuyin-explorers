@@ -253,6 +253,13 @@ function storyPool(type) {
   return [...levelFacts(addStoryLevel - 1), ...levelFacts(addStoryLevel)];
 }
 
+export function pickStoryFact(math, type, { exclude = [], random = Math.random } = {}) {
+  const all = storyPool(type);
+  const fresh = all.filter(fact => !exclude.includes(fact.key));
+  const pool = fresh.length ? fresh : all;
+  return { ...weightedPick(pool, pool.map(fact => factWeight(math, fact)), random), story: true };
+}
+
 export function makeStoryRound(math, random = Math.random) {
   const pools = { add: storyPool("add"), sub: storyPool("sub") };
   return storyPlan.slice(0, storyRoundSize).map(type => {

@@ -5,7 +5,7 @@ import { cards } from "../dist/learning.js";
 import { pictureItems } from "../dist/practice-content.js";
 import {
   pickChineseVoice, speakable, hasBopomofo, pictureQuestionSpeech, sayItSpeech, voiceQuality, mandarinVoices, voiceLabel,
-  practiceRetrySpeech, practiceAnswerFeedback, toneGuides,
+  practiceRetrySpeech, practiceAnswerFeedback, toneGuides, foxDelivery, foxIntros, foxFeedback,
 } from "../dist/speech.js";
 import { createProgress, markLearned } from "../dist/learning.js";
 import { makeQuestion } from "../dist/practice.js";
@@ -119,4 +119,17 @@ test("real questions of every choice mode get a hint and an answer without zhuyi
 test("the speech module ships with the offline cache", () => {
   const sw = readFileSync(new URL("../dist/sw.js", import.meta.url), "utf8");
   assert.ok(sw.includes('"speech.js"'));
+});
+
+test("fox narrator speaks short stage intros and calm encouragement without reading bare symbols", () => {
+  for (const line of Object.values(foxIntros)) {
+    assert.equal(hasBopomofo(line), false);
+    assert.ok(line.length <= 45);
+  }
+  assert.ok(foxDelivery.cheer.pitch > foxDelivery.guide.pitch);
+  assert.ok(foxDelivery.hint.rate <= foxDelivery.guide.rate);
+  assert.match(foxFeedback("你做到了。", { outcome: "hint" }), /再試一次/);
+  assert.doesNotMatch(foxFeedback("答案是三。", { outcome: "shown" }), /好耶/);
+  assert.match(foxFeedback("你做到了。", { outcome: "first", endOfStage: true }), /下一關/);
+  assert.doesNotMatch(foxFeedback("你做到了。", { outcome: "first", questionIndex: 1 }), /三角形/);
 });

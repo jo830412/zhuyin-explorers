@@ -298,3 +298,35 @@ test("a weekend round offers exactly one blend in three games when the child is 
   assert.equal(weekendQuestion(p, 1, { day, random: () => 0 }).kind, "picture");
   assert.notEqual(weekendQuestion(createProgress(), 2, { day, random: () => 0 }).kind, "blend");
 });
+
+
+test("sound homes use two already-learned picture sounds with alternating targets", async () => {
+  const { makeSoundHomeRound, soundHomePairs } = await import("../dist/practice.js");
+  const progress = createProgress();
+  progress.entries = {};
+  markLearned(progress, "ㄍ", "2026-12-14");
+  assert.deepEqual(soundHomePairs(progress), []);
+  assert.equal(makeSoundHomeRound(progress), null);
+  markLearned(progress, "ㄎ", "2026-12-14");
+  assert.deepEqual(soundHomePairs(progress), [["ㄍ", "ㄎ"]]);
+  const snapshot = JSON.stringify(progress);
+  const round = makeSoundHomeRound(progress, { day: "2026-12-14", random: () => 0 });
+  assert.equal(round.items.length, 3);
+  assert.equal(round.items[0].symbol, round.items[2].symbol);
+  assert.notEqual(round.items[0].symbol, round.items[1].symbol);
+  assert.ok(round.items.every(item => round.houses.includes(item.symbol) && item.image));
+  assert.equal(JSON.stringify(progress), snapshot);
+});
+
+test("sound home guesses are repeatable and a wrong tap cannot advance the question", async () => {
+  const { answerSoundHome, startSoundHomeQuestion } = await import("../dist/practice.js");
+  const houses = ["ㄍ", "ㄎ"];
+  const state = startSoundHomeQuestion({ symbol: "ㄎ" });
+  assert.equal(answerSoundHome(state, houses, "ㄆ"), state);
+  const wrong = answerSoundHome(state, houses, "ㄍ");
+  assert.equal(wrong.outcome, null);
+  assert.equal(answerSoundHome(wrong, houses, "ㄍ"), wrong);
+  const done = answerSoundHome(wrong, houses, "ㄎ");
+  assert.equal(done.outcome, "helped");
+  assert.equal(answerSoundHome(done, houses, "ㄎ"), done);
+});

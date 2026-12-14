@@ -7,23 +7,25 @@ import {
 import {
   practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, practiceFocus,
   weekendQuestion, weekendGameCount as roundSize, solveQuestion,
+  soundHomePairs, makeSoundHomeRound, startSoundHomeQuestion, answerSoundHome,
 } from "./practice.js";
 import {
   startMemory as newMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore, startTraceInput, traceInput,
-  shopCoins, makeShopRound, startShop, trayTotal, addCoin, removeCoin, useShopHint, payShop, shopSpeech,
+  shopCoins, shopItems, makeShopRound, startShop, trayTotal, addCoin, removeCoin, useShopHint, payShop, shopSpeech,
 } from "./fun.js";
 import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
 import {
   pickChineseVoice, mandarinVoices, voiceQuality, voiceLabel, speakable, pictureQuestionSpeech, sayItSpeech,
-  practiceRetrySpeech, practiceAnswerFeedback,
+  practiceRetrySpeech, practiceAnswerFeedback, foxDelivery, foxIntros, foxFeedback,
 } from "./speech.js";
 import {
   mathStorageKey, mathLevels, mathRoundSize, createMathProgress, validateMath, equationText, mathQuestionSpeech,
   mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
-  makeStoryRound, storyReady, toggleStoryBerry, storyPad, storySlots,
+  makeStoryRound, pickStoryFact, pickFact, storyReady, toggleStoryBerry, storyPad, storySlots,
   recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn, countedKinds,
 } from "./math.js";
 import { writeAll, readSaved } from "./storage.js";
+import { holidayStorageKey, holidayPass, makeHoliday, readHoliday, currentHolidayIndex, finishHolidayQuestion, holidayIsPractice, holidayQuestionPlan, holidayScore, retryHoliday, holidayResumeSubject } from "./holiday.js";
 
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
@@ -40,6 +42,23 @@ else if (savedProgress.raw !== null) broken.progress = { raw: savedProgress.raw,
 else if (savedProgress.error) storageError = true;
 
 let screen = "home";
+const holidayData = readHoliday(localStorage);
+let holidaySubject = "zhuyin";
+let holidaySoundChecked = false;
+let holidaySoundCheck = null;
+let holidayDemo = null;
+let soundHome = null;
+let holidayAudioTimer;
+try { holidaySoundChecked = sessionStorage.getItem("zhuyin-holiday-sound-ok") === "yes"; } catch {}
+const holidayDemoSeen = new Set();
+try {
+  for (const kind of ["add", "sub", "shop"]) {
+    if (localStorage.getItem("zhuyin-demo-" + kind) === "yes") holidayDemoSeen.add(kind);
+  }
+} catch {}
+const holidayRun = () => holidayData.runs[holidaySubject];
+const holidayTitle = { zhuyin: "注音", math: "數學" };
+const holidayKindTitle = kind => practiceModes[kind]?.title ?? { count: "數字練習", story: "草莓故事題", shop: "小商店" }[kind];
 // 一題練習的畫面狀態：{ kind, state, cueVisible, audioError, retry }
 let practice = null;
 let filter = "all";
@@ -137,7 +156,7 @@ function stopSpeech() {
   if (speechSupported) speechSynthesis.cancel();
 }
 
-function speak(text, delay = 0) {
+function speak(text, delay = 0, onError, onEnd, delivery) {
   const words = speakable(text);
   clearTimeout(speechTimer);
   if (!canSpeak() || !words) return false;
@@ -146,7 +165,12 @@ function speak(text, delay = 0) {
     const utterance = new SpeechSynthesisUtterance(words);
     utterance.lang = chineseVoice?.lang ?? "zh-TW";
     if (chineseVoice) utterance.voice = chineseVoice;
-    utterance.rate = 0.85;
+    utterance.rate = delivery?.rate ?? 0.85;
+    if (delivery) utterance.pitch = delivery.pitch;
+    if (onEnd) utterance.onend = onEnd;
+    if (onError) utterance.onerror = event => {
+      if (!["canceled", "interrupted"].includes(event.error)) onError();
+    };
     speechSynthesis.speak(utterance);
   };
   if (delay) speechTimer = setTimeout(run, delay);
@@ -168,9 +192,26 @@ function speakButton(text, label = "聽例詞") {
   return button("speak", icon("sound") + label, "soft button-speak", escapeHtml(text));
 }
 
+function holidaySpeak(words, onEnd, mood = "guide") {
+  const fallback = () => {
+    inform("這台裝置現在沒有朗讀聲音，請大人幫忙念題，或到家長進度打開華語朗讀。");
+    onEnd?.();
+  };
+  if (!speak(words, 0, fallback, onEnd, foxDelivery[mood])) fallback();
+}
+
+function holidayFeedback(words, stage, outcome, delay) {
+  const next = currentHolidayIndex(holidayRun());
+  const line = foxFeedback(words, {
+    outcome, questionIndex: stage.questionIndex, done: next === null, endOfStage: next !== stage.index,
+  });
+  speak(line, delay, undefined, undefined, foxDelivery[outcome === "first" ? "cheer" : "guide"]);
+}
+
 function open(screenName) {
   if (screenName !== screen && noticeTimer) hideNotice();
   screen = screenName;
+  clearTimeout(holidayAudioTimer);
   if (sound) sound.pause();
   stopSpeech();
   render();
@@ -460,10 +501,10 @@ function homeView() {
   return `<div class="home">
     <section class="hero" aria-labelledby="home-title">
       <div class="hero-content">
-        <p class="hero-meta">親子共學 · 約 5～10 分鐘</p>
+        <p class="hero-meta">假日闖關 · 兩科合計約 20～25 分鐘</p>
         <h1 id="home-title" tabindex="-1"><span>週末來玩</span><span>注音吧！</span></h1>
-        <p class="hero-description">先玩幾張舊字卡，再認識新朋友。</p>
-        ${button("weekend", icon("play") + (progress.draft ? "繼續週末練習" : "開始週末練習"), "primary button-large")}
+        <p class="hero-description">先聽音、看圖、描注音，再玩數字、草莓和小商店。每一關接著玩，累了可以先休息。</p>
+        ${holidayHomeActions()}
       </div>
       <div class="hero-art" aria-hidden="true"><img src="./assets/fox.webp" alt="" width="1152" height="633" fetchpriority="high"></div>
     </section>
@@ -720,6 +761,7 @@ function syllablePrompt(question, state) {
 
 function questionPrompt(question, state) {
   const { prompt } = question;
+  const holiday = practice?.holiday;
   if (prompt.speech) return syllablePrompt(question, state);
   if (question.kind === "picture") {
     return `<figure class="picture-card">
@@ -727,12 +769,12 @@ function questionPrompt(question, state) {
       </figure>
       ${canSpeak()
         ? `<p class="parent-line">題目：<strong>${prompt.word}的「${prompt.focus}」</strong></p>
-          ${speakButton(pictureQuestionSpeech(prompt), "再聽一次題目")}`
+          ${holiday ? "" : speakButton(pictureQuestionSpeech(prompt), "再聽一次題目")}`
         : `<p class="parent-line">請家長念：<strong>${prompt.word}的「${prompt.focus}」</strong></p>`}
       <p class="question-text">${prompt.ask}</p>`;
   }
   return `<p class="question-text">${prompt.label}</p>
-    ${button("listen-question", icon("sound") + (question.kind === "contrast" ? "聽聲音" : "播放題目"), "game-speaker")}`;
+    ${holiday ? "" : button("listen-question", icon("sound") + (question.kind === "contrast" ? "聽聲音" : "播放題目"), "game-speaker")}`;
 }
 
 function questionCue(state) {
@@ -781,6 +823,7 @@ function questionResult(question) {
 
 /** 答完之後要按的下一步：週末練習的小遊戲是「下一題／看今天的成果」，平常是「再玩一題」。 */
 function nextPracticeAction() {
+  if (practice.holiday) return "holiday-next";
   if (!practice.round) return "next-question";
   return practice.round.index + 1 < roundSize ? "round-next" : "round-end";
 }
@@ -800,7 +843,7 @@ function resultCaption(state, earned) {
 }
 
 function questionView() {
-  const { kind, state, cueVisible, audioError, earned, round } = practice;
+  const { kind, state, cueVisible, audioError, earned, round, holiday: stage } = practice;
   const question = state.question;
   const todayStars = starsOn(progress, today());
   const stars = `今天的星星 <span class="mini-stars" aria-label="${todayStars} / ${dailyGoal} 顆">${starMeter(todayStars)}</span>`;
@@ -822,21 +865,26 @@ function questionView() {
       <div class="actions">${state.misses.length > 1 && canSpeak() ? button("retry-hint", icon("sound") + "再聽提示", "soft button-speak") : ""}${cueVisible ? "" : button("cue", "一起找找看", "soft")}${button("show-answer", "看看答案")}</div>`
     : "";
   return `<section class="activity">
-    ${round
-      ? activityHeader(practiceModes[kind].title, `週末練習 · 小遊戲 ${round.index + 1} / ${roundSize} · ${stars}`, "直接看成果", "round-end")
-      : activityHeader(practiceModes[kind].title, `玩一題 · ${stars}`)}
-    ${round ? stepBar(round.index + 1, roundSize, "題") : ""}
+    ${stage
+      ? holidayStageHeader(practiceModes[kind].title, stage, "")
+      : round
+        ? activityHeader(practiceModes[kind].title, `週末練習 · 小遊戲 ${round.index + 1} / ${roundSize} · ${stars}`, "直接看成果", "round-end")
+        : activityHeader(practiceModes[kind].title, `玩一題 · ${stars}`)}
+    ${!stage && round ? stepBar(round.index + 1, roundSize, "題") : ""}
     <div class="panel exercise-panel ${done && earned ? "celebrate" : ""}">
+      ${stage && !done ? button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay") + holidayAudioStatus() : ""}
       ${kind === "hunt" ? huntBody(question, cueVisible, done, caption, audioError) : kind === "trace" ? traceBody(question, done, caption, audioError) : `
       ${questionPrompt(question, state)}
       ${audioErrorNotice(audioError)}
       <div class="game-options ${kind === "bubble" ? "bubble-sky" : ""}" style="--option-count: ${choices.length}">${options}</div>
       <p class="game-message" role="status">${caption}</p>
       ${helpers}`}
-      ${done ? (({ sayIt, extras }) => `${sayIt}<div class="actions next-row">${round
-          ? (round.index + 1 < roundSize ? button("round-next", "下一題", "primary button-large") : button("round-end", "看今天的成果", "primary button-large"))
-          : button("next-question", "再玩一題", "primary button-large") + button("choose", "換玩法") + button("home", "完成")}</div>${extras}`)(questionResult(question))
-        : `<div class="actions skip-row">${button("skip", "跳過這題", "outline")}</div>`}
+      ${done ? (({ sayIt, extras }) => `${sayIt}<div class="actions next-row">${stage
+          ? holidayNextButton()
+          : round
+            ? (round.index + 1 < roundSize ? button("round-next", "下一題", "primary button-large") : button("round-end", "看今天的成果", "primary button-large"))
+            : button("next-question", "再玩一題", "primary button-large") + button("choose", "換玩法") + button("home", "完成")}</div>${extras}`)(questionResult(question))
+        : `<div class="actions skip-row">${button("skip", stage ? '⏭️ 跳過這題' : "跳過這題", "outline")}</div>`}
     </div>
   </section>`;
 }
@@ -848,13 +896,13 @@ function huntBody(question, cueVisible, done, caption, audioError) {
   const ideas = question.prompt.ideas;
   const said = ideas.map(idea => idea.replace(/（.*?）/g, "")).join("、");
   return `<div class="big-symbol hunt-symbol">${symbol}</div>
-    <p class="question-text">去家裡找一樣東西，名字開頭是「${symbol}」的音，拿來給大人看！</p>
+    <p class="question-text">去家裡找一樣東西，名字開頭是「${symbol}」的音，拿來給大人看！${practice.holiday ? "找不到也可以說一個詞。" : ""}</p>
     <div class="actions">${listenButton(symbol, `聽 ${symbol} 的聲音`)}</div>
     ${audioErrorNotice(audioError)}
     ${cueVisible || done ? `<div class="cue"><p class="panel-copy">可以找找看：</p><p class="cue-word hunt-ideas">${ideas.join("、")}</p>
       ${speakButton("可以找找看：" + said, "念給我聽")}</div>` : ""}
-    ${done ? `<p class="game-message" role="status">${caption}</p>` : `<p class="parent-line">大人確認：東西名字的第一個音是 ${symbol}，就按「找到了」。</p>
-    <div class="actions">${button("hunt-found", "找到了！", "primary button-large")}${cueVisible ? "" : button("cue", "想不到，給點提示", "soft")}</div>`}`;
+    ${done ? `<p class="game-message" role="status">${caption}</p>` : `<p class="parent-line">大人確認：${practice.holiday ? "找到的東西或說出的詞" : "東西名字"}，第一個音是 ${symbol}，就按「找到了」。</p>
+    <div class="actions">${!done ? button("hunt-found", practice.holiday ? "🙌 找到了／我說了" : "找到了！", "primary button-large") : ""}${cueVisible ? "" : button("cue", "想不到，給點提示", "soft")}</div>`}`;
 }
 
 // 描注音：淺色的字當底，孩子用手指描；描得夠完整就完成。筆順不檢查，請照課本教。
@@ -879,6 +927,7 @@ function traceBody(question, done, caption, audioError) {
     <div class="trace-pad ${done ? "done" : ""}"><canvas class="trace-canvas" role="img" aria-label="描寫 ${symbol} 的地方"></canvas></div>
     <progress class="trace-meter" max="100" value="${done ? 100 : practice.trace.meter}" aria-label="描了多少"></progress>
     <p class="game-message trace-message" role="status">${done ? caption : practice.trace.message ?? ""}</p>
+    ${practice.holiday && !done ? `<div class="actions">${button("holiday-trace-help", "🤝 大人確認完成", "soft")}</div>` : ""}
     ${done ? "" : `<p class="panel-copy">筆順請照課本或老師教的順序；這裡只看有沒有把整個字描完整。</p>`}`;
 }
 
@@ -1169,7 +1218,7 @@ function mathHomeView() {
     <div class="panel math-start">
       <p class="question-text">第 ${math.level + 1} 關：${mathLevels[math.level].title}</p>
       <p class="panel-copy">一回合 ${mathRoundSize} 題，大約 3 分鐘。${played ? `今天已經玩了 ${played} 回合。` : ""}</p>
-      <div class="actions">${button("math-start", icon("play") + "開始玩", "primary button-large")}</div>
+      <div class="actions">${button("holiday", icon("play") + holidayEntryLabel("math"), "primary button-large", "math")}${button("math-start", "自由玩數學")}</div>
     </div>
     <div class="extra-tiles">
       <button class="mode-tile story-tile" type="button" data-action="math-story">
@@ -1216,7 +1265,7 @@ function storyPlate(state, counting) {
 }
 
 function mathQuestionView() {
-  const { facts, index, state } = mathPlay;
+  const { facts, index, state, holiday: stage } = mathPlay;
   const { fact } = state;
   const done = state.outcome !== null;
   const hint = mathHintVisible(state);
@@ -1230,29 +1279,29 @@ function mathQuestionView() {
     const missed = state.misses.includes(n);
     const correct = done && n === fact.answer;
     return `<button type="button" class="button math-key ${n === 0 && !fact.story ? "zero" : ""} ${correct ? "correct" : ""} ${missed ? "missed" : ""}"
-      data-action="math-answer" data-value="${n}" ${done || missed ? "disabled" : ""}>${n}</button>`;
+      data-action="math-answer" data-value="${n}" aria-label="${n}" ${done || missed ? "disabled" : ""}>${n}${stage && fact.type === "count" ? `<span class="holiday-dots" aria-hidden="true">${"●".repeat(n)}</span>` : ""}</button>`;
   }).join("");
   const caption = done ? mathCaption(state) : state.misses.length ? "我們一起數一數，再選一次。" : "";
   const review = !fact.story && fact.level < math.level ? " · 複習" : "";
   const title = fact.story ? "草莓故事題" : mathLevels[fact.level].title;
   return `<section class="activity">
-    ${activityHeader(title, `數學 · 第 ${index + 1} / ${facts.length} 題${review}`, "回數學", "math")}
-    ${stepBar(index + 1, facts.length, "題")}
+    ${holidayStageHeader(title, stage, activityHeader(title, `數學 · 第 ${index + 1} / ${facts.length} 題${review}`, "回數學", "math") + stepBar(index + 1, facts.length, "題"))}
     <div class="panel exercise-panel math-panel ${fact.story ? "story-panel" : ""} ${ready ? "split" : ""} ${done && state.outcome !== "shown" ? "celebrate" : ""}">
       <div class="math-side math-question">
       <p class="question-text">${mathQuestionSpeech(fact)}</p>
-      ${speakButton(mathQuestionSpeech(fact), "再聽一次題目")}
+      ${stage ? button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay") + holidayAudioStatus() : speakButton(mathQuestionSpeech(fact), "再聽一次題目")}
       ${fact.story ? storyPlate(state, hint || done) : !fact.bare || hint ? tenFrame(fact, hint || done) : ""}
       ${equation && (!fact.story || done) ? `<p class="math-equation ${fact.bare ? "big" : ""}">${equation}</p>` : ""}
       </div>
       <div class="math-side math-answer">
       ${done ? `<div class="math-result">
         <p class="game-message" role="status">${caption}</p>
-        <div class="actions">${index + 1 < facts.length ? button("math-next", "下一題", "primary button-large") : button("math-finish", "看成績", "primary button-large")}</div>
+        <div class="actions">${stage ? holidayNextButton() : index + 1 < facts.length ? button("math-next", "下一題", "primary button-large") : button("math-finish", "看成績", "primary button-large")}</div>
       </div>` : ""}
       ${ready ? `<div class="math-pad">${keys}</div>` : ""}
       ${ready && !done ? `<p class="game-message" role="status">${caption}</p>` : ""}
       ${hint || done || !ready ? "" : `<div class="actions skip-row">${button("math-hint", fact.bare ? "畫點點幫忙" : "一起數一數", "soft")}</div>`}
+      ${stage && !done ? `<div class="actions skip-row">${button("holiday-math-skip", "跳過這題")}</div>` : ""}
       </div>
     </div>
   </section>`;
@@ -1300,7 +1349,7 @@ function shopCaption(state) {
 }
 
 function shopView() {
-  const { items, index, state } = shopPlay;
+  const { items, index, state, holiday: stage } = shopPlay;
   const { item, tray, outcome, helped, misses } = state;
   const done = outcome !== null;
   const total = trayTotal(state);
@@ -1311,24 +1360,23 @@ function shopView() {
     `<button type="button" class="coin coin-${coin} purse-coin" data-action="shop-coin" data-value="${coin}" aria-label="放 ${coin} 元" ${done || total + coin > 10 ? "disabled" : ""}>${coin}<small>元</small></button>`).join("");
   const caption = shopCaption(state);
   return `<section class="activity">
-    ${activityHeader("小商店", `數學 · 第 ${index + 1} / ${items.length} 樣`, "回數學", "math")}
-    ${stepBar(index + 1, items.length, "樣")}
+    ${holidayStageHeader("小商店", stage, activityHeader("小商店", `數學 · 第 ${index + 1} / ${items.length} 樣`, "回數學", "math") + stepBar(index + 1, items.length, "樣"))}
     <div class="panel exercise-panel shop-panel ${done && outcome !== "shown" ? "celebrate" : ""}">
       <div class="shop-item">
         <span class="shop-icon" aria-hidden="true">${item.icon}</span>
         <p class="shop-name">${item.name}</p>
         <p class="price-tag">${item.price} 元</p>
-        ${speakButton(shopSpeech(item), "再聽一次")}
+        ${stage ? button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay") + holidayAudioStatus() : speakButton(shopSpeech(item), "再聽一次")}
       </div>
       <div class="shop-counter">
       <div class="shop-tray ${trayCoins ? "" : "empty"}" role="group" aria-label="付錢的盤子">${trayCoins || "把錢放到這裡"}</div>
       ${counting ? `<p class="shop-total" role="status">盤子上有 <strong>${total}</strong> 元</p>` : ""}
       ${done ? `<div class="math-result">
         <p class="game-message" role="status">${caption}</p>
-        <div class="actions">${index + 1 < items.length ? button("shop-next", "下一樣", "primary button-large") : button("shop-finish", "看成績", "primary button-large")}</div>
+        <div class="actions">${stage ? holidayNextButton() : index + 1 < items.length ? button("shop-next", "下一樣", "primary button-large") : button("shop-finish", "看成績", "primary button-large")}</div>
       </div>` : `<div class="purse" aria-label="錢包">${purse}</div>
       ${caption ? `<p class="game-message" role="status">${caption}</p>` : ""}
-      <div class="actions">${button("shop-pay", "付錢", "primary button-large", "", !tray.length)}${helped ? "" : button("shop-hint", "一起數一數", "soft")}</div>`}
+      <div class="actions">${button("shop-pay", stage ? "🪙 付錢" : "付錢", "primary button-large", "", !tray.length)}${helped ? "" : button("shop-hint", "一起數一數", "soft")}${stage ? button("holiday-math-skip", "跳過這題") : ""}</div>`}
       </div>
     </div>
   </section>`;
@@ -1359,10 +1407,13 @@ function payShopNow() {
     return;
   }
   shopPlay.results.push({ key: after.item.name, level: 0, outcome: after.outcome });
+  if (shopPlay.holiday) settleHoliday(shopPlay.holiday, after.outcome, after.item.name);
   if (after.outcome !== "shown") playChime();
-  speak(caption, after.outcome === "shown" ? 100 : 600);
+  const delay = after.outcome === "shown" ? 100 : 600;
+  if (shopPlay.holiday) holidayFeedback(caption, shopPlay.holiday, after.outcome, delay);
+  else speak(caption, delay);
   render();
-  revealButton(shopPlay.index + 1 < shopPlay.items.length ? "shop-next" : "shop-finish");
+  revealButton(shopPlay.holiday ? "holiday-next" : shopPlay.index + 1 < shopPlay.items.length ? "shop-next" : "shop-finish");
 }
 
 function finishShop() {
@@ -1470,6 +1521,7 @@ function progressView() {
         <div class="actions">${listenButton(detail.symbol)}</div>
       </div>` : ""}
     </section>
+    ${holidayHistoryPanel()}
     ${challengePanel()}
     ${speechPanel()}
     ${gamesPanel()}
@@ -1500,11 +1552,472 @@ function render() {
     recovery: recoveryView,
     home: homeView, review: reviewView, ready: readyView, learn: learnView,
     summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
+    "holiday-sound-check": holidaySoundCheckView, "holiday-demo": holidayDemoView,
+    "sound-home": soundHomeView, "sound-home-done": soundHomeDoneView,
     "challenge-intro": challengeIntroView, challenge: challengeView, "challenge-done": challengeDoneView,
     math: mathHomeView, "math-play": mathQuestionView, "math-done": mathDoneView,
-    memory: memoryView, "shop-play": shopView,
+    memory: memoryView, "shop-play": shopView, "holiday-done": holidayDoneView, "holiday-child-done": holidayChildDoneView,
   })[screen]();
   if (screen === "play" && practice?.kind === "trace") mountTrace();
+  for (const control of app.querySelectorAll("button[data-action]")) {
+    if (holidayBlocks(control.dataset.action)) control.disabled = true;
+  }
+}
+
+function holidayHomeActions() {
+  const subject = holidayResumeSubject(holidayData, today());
+  const run = holidayData.runs[subject];
+  const resume = Boolean(run && !holidayScore(run).passed) || subject === "math";
+  const other = subject === "zhuyin" ? "math" : "zhuyin";
+  return `<div class="actions holiday-home-actions">
+    ${button("holiday", icon("play") + (resume ? "繼續玩" : "開始假日闖關"), "primary button-large", subject)}
+  </div>
+  <details class="holiday-other-actions">
+    <summary>其他玩法</summary>
+    <div class="actions">${button("holiday", holidayEntryLabel(other), "soft", other)}
+      ${button("weekend", progress.draft ? "繼續週末字卡練習" : "週末字卡練習")}</div>
+  </details>`;
+}
+
+function holidaySoundCheckView() {
+  const state = holidaySoundCheck?.status;
+  return `<section class="activity">
+    ${activityHeader("先聽小狐狸說一句", "", "🏠 回首頁")}
+    <div class="panel exercise-panel holiday-child-result">
+      <p class="holiday-big-icon" aria-hidden="true">🦊</p>
+      <p class="panel-copy" role="status">${state === "playing" ? "正在播放…" : state === "error" ? "沒有播出聲音，請大人檢查音量或朗讀設定。" : "按喇叭試音，有聽到再按三角形。"} </p>
+      <div class="actions">${button("holiday-test-sound", icon("sound") + "試聽", "primary button-large")}
+        ${button("holiday-sound-next", icon("play") + "聽到了", "soft button-large", "", state !== "ready")}</div>
+      ${state === "error" || state === "ready" ? `<details><summary>請大人幫忙</summary>
+        ${button("holiday-sound-next", "由大人念題", "outline", "adult")}</details>` : ""}
+    </div>
+  </section>`;
+}
+
+function playHolidayCheck() {
+  const check = { status: "playing" };
+  holidaySoundCheck = check;
+  render();
+  const finish = status => {
+    if (screen !== "holiday-sound-check" || holidaySoundCheck !== check || check.status !== "playing") return;
+    clearTimeout(holidayAudioTimer);
+    if (status === "error") stopSpeech();
+    check.status = status;
+    render();
+    focusButton(status === "ready" ? "holiday-sound-next" : "holiday-test-sound");
+  };
+  clearTimeout(holidayAudioTimer);
+  holidayAudioTimer = setTimeout(() => finish("error"), 10000);
+  if (!speak("嗨，我是小狐狸。聽得到我嗎？聽到就按三角形。", 0,
+    () => finish("error"), () => finish("ready"), foxDelivery.guide)) finish("error");
+}
+
+const holidayScoredAudioActions = new Set(["guess", "skip", "cue", "show-answer", "math-answer", "story-berry",
+  "math-hint", "holiday-math-skip", "shop-coin", "shop-remove", "shop-pay", "shop-hint", "sound-home-pick"]);
+function holidayAudioOwner() {
+  if (screen === "sound-home" && soundHome && !soundHome.state.outcome) return soundHome;
+  if (screen === "play" && practice?.holiday && ["bubble", "picture"].includes(practice.kind) && !practice.state.outcome) return practice;
+  if (screen === "math-play" && mathPlay?.holiday && !mathPlay.state.outcome) return mathPlay;
+  if (screen === "shop-play" && shopPlay?.holiday && !shopPlay.state.outcome) return shopPlay;
+  return null;
+}
+
+function holidayBlocks(action) {
+  const owner = holidayAudioOwner();
+  return owner && owner.holiday.audio !== "ready" && holidayScoredAudioActions.has(action);
+}
+
+function holidayAudioStatus() {
+  const owner = holidayAudioOwner();
+  if (!owner || owner.holiday.audio === "ready") return "";
+  if (owner.holiday.audio !== "error") return '<p class="panel-copy" role="status">🔊 先聽題目，再作答。</p>';
+  const adult = owner.kind === "bubble" ? `<p>請念這個音：<strong>${owner.state.question.target}</strong></p>`
+    : screen === "sound-home" ? `<p>${pictureQuestionSpeech(owner.state.item)}</p>` : "";
+  return `<div class="audio-error" role="status">
+    <p>這題沒播出聲音，先不計分。請點上方喇叭重聽。</p>
+    <details><summary>請大人幫忙</summary>${adult}
+      ${button("holiday-adult-read", "大人已念完，可以作答", "soft")}</details>
+  </div>`;
+}
+
+function gateHolidayAudio(owner, play) {
+  const stage = owner.holiday;
+  // A child can tap replay repeatedly; only the latest playback can enable this question.
+  const ticket = Symbol();
+  stage.audioTicket = ticket;
+  stage.audio = "playing";
+  clearTimeout(holidayAudioTimer);
+  render();
+  const current = () => holidayAudioOwner() === owner && stage.audioTicket === ticket && stage.audio === "playing";
+  const finish = status => {
+    if (!current()) return;
+    clearTimeout(holidayAudioTimer);
+    stage.audio = status;
+    if (status === "error") {
+      if (sound) sound.pause();
+      stopSpeech();
+    }
+    render();
+    if (status === "error") focusButton(screen === "sound-home" ? "sound-home-hear" : "holiday-replay");
+  };
+  holidayAudioTimer = setTimeout(() => finish("error"), 18000);
+  play(() => finish("ready"), () => finish("error"), current);
+}
+
+function holidayDemoWords() {
+  return {
+    add: "看左邊，小狐狸把草莓放進空盤。換你了，點右邊的空位，把草莓放進去。",
+    sub: "看左邊，小狐狸吃掉一顆草莓。換你了，點右邊的草莓，把它吃掉。",
+    shop: "看左邊，小狐狸把一枚錢放上盤子。換你了，點右邊的錢，幫小狐狸付錢。",
+  }[holidayDemo.kind];
+}
+
+function holidayDemoView() {
+  const { kind, tried } = holidayDemo;
+  const fruit = kind === "shop" ? "🪙" : "🍓";
+  const before = kind === "sub" ? "🍓" : kind === "shop" ? "👛" : "＋";
+  const after = kind === "sub" ? "🍽️" : fruit;
+  return `<section class="activity">
+    ${activityHeader("先玩一次，不計分", "", "⏸️ 先休息")}
+    <div class="panel exercise-panel holiday-child-result">
+      <div class="holiday-demo-grid">
+        <div><p>🦊 小狐狸先來</p><p class="holiday-demo-symbol">${before} → ${after}</p></div>
+        <div><p>👆 換你</p>${tried ? `<p class="holiday-demo-symbol" role="status">${after} ✓</p>` :
+          button("holiday-demo-try", kind === "shop" ? "🪙" : before, "primary button-large holiday-demo-touch")}</div>
+      </div>
+      <div class="actions">${tried ? button("holiday-demo-next", icon("play") + "開始這關", "primary button-large") : ""}
+        ${button("holiday-demo-hear", icon("sound") + "再聽一次", "soft")}</div>
+    </div>
+  </section>`;
+}
+
+function holidayEntryLabel(subject) {
+  const run = holidayData.runs[subject];
+  const title = holidayTitle[subject];
+  if (!run) return `開始${title}闖關`;
+  if (run.pending.length) return `繼續${title}闖關`;
+  return holidayScore(run).passed ? `開始${title}闖關` : `${title}待重練`;
+}
+
+function holidayNextButton() {
+  const run = holidayRun();
+  const stage = (screen === "play" ? practice : screen === "math-play" ? mathPlay : shopPlay)?.holiday;
+  const index = currentHolidayIndex(run);
+  const next = index === null ? "完成這輪" : index === stage?.index ? "下一題" : "下一關";
+  return button("holiday-next", icon("play") + next, "primary button-large");
+}
+
+function saveHoliday(withProgress = false) {
+  const writes = [[holidayStorageKey, JSON.stringify(holidayData)]];
+  if (withProgress) writes.unshift([storageKey, JSON.stringify(progress)]);
+  if (!writeAll(localStorage, writes).ok) inform("這次的成績與闖關進度暫時只留在畫面上。", true);
+}
+
+function holidayHistoryPanel() {
+  return `<section class="panel" aria-labelledby="holiday-scores-title">
+    <h2 id="holiday-scores-title">假日闖關成績表</h2>
+    <p class="panel-copy">各科最近一次成績留在這台裝置。</p>
+    <ul class="history-list">${Object.keys(holidayTitle).map(subject => {
+      const latest = holidayData.latest[subject];
+      if (!latest) return `<li><strong>${holidayTitle[subject]}</strong> · 還沒有成績</li>`;
+      const { display, passed } = holidayScore(latest.run);
+      return `<li><strong>${holidayTitle[subject]}</strong> · ${display === null ? "體驗完成，未計分" : display + " 分"} · ${passed ? "已過關" : "待重練"} · ${latest.date}
+        ${button("holiday-report", "看各關成績", "outline", subject)}</li>`;
+    }).join("")}</ul>
+  </section>`;
+}
+
+function holidayDoneView() {
+  const { run } = holidayData.latest[holidaySubject];
+  const { scores, display, passed } = holidayScore(run);
+  const outcomes = { first: "一次完成", hint: "提示後完成", shown: "看示範", skipped: "先跳過" };
+  return `<section class="activity">
+    ${activityHeader("各關成績", `${holidayTitle[holidaySubject]}闖關 · 第 ${run.attempt} 次`, "回家長進度", "progress")}
+    <div class="panel exercise-panel compact holiday-report">
+      <p class="question-text"><strong>${display === null ? "體驗完成，未計分" : display + " 分／100 分"}</strong></p>
+      <p>${holidayPass} 分過關。${passed ? "這輪已完成。" : "只補練沒有自己答對的題型。"}</p>
+      <ol class="history-list">${run.stages.map((kind, i) => `<li><strong>第 ${i + 1} 關 · ${holidayKindTitle(kind)}</strong>
+        <span>${holidayIsPractice(run, i) ? "動手玩，不計分" : `${Math.round(scores[i] * 10) / 10} 分 · ${run.counts[i] === 1 ? outcomes[run.results[i][0]] : run.counts[i] + " 題"}${!passed && scores[i] < holidayPass ? " · 待重練" : ""}`}</span></li>`).join("")}</ol>
+      <p class="panel-copy">一次完成 100 分，提示後完成 50 分，看示範或跳過 0 分。先算每關平均，再平均計分關卡。</p>
+    </div>
+  </section>`;
+}
+
+function holidayChildResult() {
+  const run = holidayRun();
+  const { passed } = holidayScore(run);
+  const nextMath = passed && holidaySubject === "zhuyin";
+  const title = passed ? nextMath ? "注音玩完囉，休息一下吧！" : "今天的數學完成囉！" : "再試幾題就好！";
+  const words = passed ? nextMath ? "擊個掌！我們玩完注音了。想休息就先喝口水。按三角形玩數學。" +
+    (soundHomePairs(progress).length ? "想再玩三題注音，就按小屋。" : "")
+    : "耶，小狐狸跟你都到終點啦！今天的數學完成了。"
+    : "剛才有幾題比較難，沒關係。按三角形，我們一起再試幾題。";
+  return { passed, nextMath, title, words };
+}
+
+function holidayChildDoneView() {
+  const { passed, nextMath, title } = holidayChildResult();
+  return `<section class="activity">
+    ${activityHeader(title, "", "🏠 回首頁")}
+    <div class="panel exercise-panel compact holiday-child-result">
+      <p class="holiday-big-icon" aria-hidden="true">${passed ? nextMath ? "🥤" : "🎉" : "💪"}</p>
+      <div class="actions">${nextMath ? button("holiday", icon("play") + holidayEntryLabel("math"), "primary button-large", "math")
+        : passed ? button("home", "🏠 回首頁", "primary button-large")
+        : button("holiday-retry", icon("play") + "再試幾題", "primary button-large")}
+        ${button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay")}</div>
+      ${nextMath && soundHomePairs(progress).length ? `<div class="actions">
+        ${button("sound-home-start", "🏠 加玩：送聲音回家（3 題）", "soft")}</div>` : ""}
+    </div>
+  </section>`;
+}
+
+function openHolidayResult() {
+  open("holiday-child-done");
+  holidaySpeak(holidayChildResult().words, undefined, "rest");
+}
+
+function soundHomeView() {
+  const { round, index, state } = soundHome;
+  const { item, outcome, missed } = state;
+  const houses = round.houses.map((symbol, position) => `<div class="sound-home-card sound-home-card-${position}">
+    ${button("sound-home-roof", icon("sound") + `聽這間的音<span class="sr-only">：${symbol}</span>`, "soft button-speak", symbol,
+      !outcome && soundHome.holiday.audio === "playing")}
+    ${button("sound-home-pick", `<span aria-hidden="true">🏠</span><strong>${symbol}</strong>`
+      + (outcome && symbol === item.symbol ? '<span class="sr-only">送對了</span>' : ""),
+      `outline sound-home-door ${outcome && symbol === item.symbol ? "is-home" : ""}`, symbol, Boolean(outcome))}
+  </div>`).join("");
+  return `<section class="activity">
+    ${activityHeader("送聲音回家", `加玩 · 第 ${index + 1} / ${round.items.length} 題`, "先休息", "sound-home-exit")}
+    ${stepBar(index + 1, round.items.length, "題")}
+    <div class="panel exercise-panel sound-home-panel">
+      <figure><img src="./${item.image}" alt="${item.alt}" width="168" height="168"></figure>
+      <div class="actions">
+        ${!outcome ? button("sound-home-hear", icon("sound") + "再聽一次題目", "soft button-speak") : ""}
+      </div>
+      ${holidayAudioStatus()}
+      <div class="sound-home-houses">${houses}</div>
+      <p class="game-message" role="status">${outcome ? "送到家了！" : missed ? "再聽一次圖卡和兩間小屋的聲音。" : ""}</p>
+      <div class="actions">
+        ${outcome ? button("sound-home-next", icon("play") + (index + 1 < round.items.length ? "下一題" : "完成"), "primary button-large") : ""}
+      </div>
+    </div>
+  </section>`;
+}
+
+function soundHomeDoneView() {
+  return `<section class="activity">
+    ${activityHeader("聲音都到家囉！", "", "🏠 回首頁")}
+    <div class="panel exercise-panel holiday-child-result">
+      <p class="holiday-big-icon" aria-hidden="true">🏡</p>
+      <div class="actions">
+        ${button("holiday", icon("play") + holidayEntryLabel("math"), "primary button-large", "math")}
+        ${button("sound-home-exit", "🥤 先休息", "soft")}</div>
+    </div>
+  </section>`;
+}
+
+function openSoundHomeQuestion(round, index) {
+  soundHome = { round, index, state: startSoundHomeQuestion(round.items[index]), holiday: {} };
+  open("sound-home");
+  hearSoundHomeQuestion(index === 0);
+}
+
+function startSoundHome() {
+  if (screen !== "holiday-child-done" || !holidayChildResult().nextMath) return;
+  const round = makeSoundHomeRound(progress, { day: today() });
+  if (round) openSoundHomeQuestion(round, 0);
+}
+
+function hearSoundHomeQuestion(intro = false) {
+  if (screen !== "sound-home" || soundHome.state.outcome) return;
+  const clue = pictureQuestionSpeech(soundHome.state.item);
+  const words = intro ? "聽圖卡，再送它回對的小屋。兩間小屋都能按喇叭聽聲音。" + clue : clue;
+  gateHolidayAudio(soundHome, (ok, bad) => {
+    if (!speak(words, 0, bad, ok, foxDelivery.guide)) bad();
+  });
+}
+
+function listenToRoof(symbol) {
+  if (screen !== "sound-home" || !soundHome.round.houses.includes(symbol)) return;
+  if (!soundHome.state.outcome && soundHome.holiday.audio === "playing") return;
+  playClip(cardBySymbol[symbol].audio, () => inform("屋頂的聲音沒播出來，可以再按一次，或請大人幫忙念。"));
+}
+
+function sendSoundHome(symbol) {
+  if (screen !== "sound-home" || holidayBlocks("sound-home-pick")) return;
+  const after = answerSoundHome(soundHome.state, soundHome.round.houses, symbol);
+  if (after === soundHome.state) return;
+  soundHome.state = after;
+  render();
+  if (after.outcome) {
+    playChime();
+    holidaySpeak("叮咚，送到家啦！準備好了就按三角形。", undefined, "cheer");
+    revealButton("sound-home-next");
+  } else {
+    holidaySpeak("差一點！先聽聽兩間小屋，再送一次。", undefined, "hint");
+    focusButton("sound-home-hear");
+  }
+}
+
+function nextSoundHome() {
+  if (screen !== "sound-home" || !soundHome.state.outcome) return;
+  const { round, index } = soundHome;
+  if (index + 1 < round.items.length) return openSoundHomeQuestion(round, index + 1);
+  open("sound-home-done");
+  holidaySpeak("三張圖卡都送到家囉！想休息一下，也可以按三角形去玩數學。", undefined, "rest");
+}
+
+function holidayReplay(announce = false) {
+  if (screen === "holiday-child-done") return holidaySpeak(holidayChildResult().words, undefined, "rest");
+  if (screen === "math-play" && mathPlay?.holiday) {
+    const fact = mathPlay.state.fact;
+    const intro = announce && mathPlay.holiday.questionIndex === 0 ? foxIntros[fact.story ? fact.type : "count"] : "";
+    const owner = holidayAudioOwner();
+    if (owner) return gateHolidayAudio(owner, (ok, bad) => {
+      if (!speak(intro + mathQuestionSpeech(fact), 0, bad, ok, foxDelivery.guide)) bad();
+    });
+    return holidaySpeak(mathQuestionSpeech(fact));
+  }
+  if (screen === "shop-play" && shopPlay?.holiday) {
+    const intro = announce && shopPlay.holiday.questionIndex === 0 ? foxIntros.shop : "";
+    const owner = holidayAudioOwner();
+    if (owner) return gateHolidayAudio(owner, (ok, bad) => {
+      if (!speak(intro + shopSpeech(shopPlay.state.item), 0, bad, ok, foxDelivery.guide)) bad();
+    });
+    return holidaySpeak(shopSpeech(shopPlay.state.item));
+  }
+  if (screen !== "play" || !practice?.holiday) return;
+  if (practice.kind === "bubble") {
+    const active = practice;
+    return gateHolidayAudio(active, (ok, bad, current) => {
+      const clip = () => {
+        if (current()) playClip(active.state.question.prompt.audio, bad, ok);
+      };
+      if (!announce || !speak(foxIntros.bubble, 0, clip, clip, foxDelivery.guide)) clip();
+    });
+  }
+  if (practice.kind === "picture") {
+    const intro = announce && practice.holiday.questionIndex === 0 ? foxIntros.picture : "";
+    const owner = holidayAudioOwner();
+    if (owner) return gateHolidayAudio(owner, (ok, bad) => {
+      if (!speak(intro + pictureQuestionSpeech(owner.state.question.prompt), 0, bad, ok, foxDelivery.guide)) bad();
+    });
+    return;
+  }
+  if (practice.kind === "trace") return holidaySpeak(foxIntros.trace);
+  const active = practice;
+  holidaySpeak(foxIntros.hunt, () => {
+    if (screen === "play" && practice === active && !practice.state.outcome) listen(practice.state.question.target);
+  });
+}
+
+function startHoliday(subject) {
+  if (!Object.hasOwn(holidayTitle, subject)) return;
+  holidaySubject = subject;
+  if (!holidaySoundChecked) {
+    holidaySoundCheck = null;
+    open("holiday-sound-check");
+    return;
+  }
+  holidayData.lastSubject = subject;
+  let run = holidayRun();
+  if (run && !run.pending.length && !holidayScore(run).passed) {
+    saveHoliday();
+    return openHolidayResult();
+  }
+  if (!run?.pending.length) {
+    run = makeHoliday(progress, subject);
+    if (!run.stages.length) {
+      startWeekend();
+      inform("先和大人練一張注音字卡，再回首頁闖關。");
+      return;
+    }
+    holidayData.runs[subject] = run;
+  }
+  saveHoliday();
+  openHolidayStage();
+}
+
+function settleHoliday(stage, outcome, key, withProgress = false) {
+  const previous = holidayRun();
+  const run = finishHolidayQuestion(previous, stage.index, stage.questionIndex, outcome, key);
+  if (run === previous) return;
+  holidayData.runs[holidaySubject] = run;
+  if (!run.pending.length) holidayData.latest[holidaySubject] = { date: today(), run };
+  saveHoliday(withProgress);
+}
+
+function openHolidayStage(previous = null) {
+  const run = holidayRun();
+  const index = currentHolidayIndex(run);
+  if (index === null) {
+    practice = mathPlay = shopPlay = null;
+    openHolidayResult();
+    return;
+  }
+  const kind = run.stages[index];
+  const plan = holidayQuestionPlan(run, index);
+  const stage = { index, questionIndex: run.partial.length, count: plan.length };
+  const preferredTarget = run.keys?.[index]?.[plan[stage.questionIndex]];
+  if (holidaySubject === "math") {
+    const demoKind = kind === "story" ? index === 2 ? "add" : "sub" : kind;
+    if (["add", "sub", "shop"].includes(demoKind) && !holidayDemoSeen.has(demoKind)) {
+      holidayDemo = { kind: demoKind, tried: false };
+      open("holiday-demo");
+      holidaySpeak(holidayDemoWords());
+      return;
+    }
+    if (kind === "shop") {
+      const available = shopItems.filter(item => !run.seen.includes(item.name) && (stage.questionIndex !== 0 || item.price >= 6));
+      const item = available[Math.floor(Math.random() * available.length)];
+      shopPlay = { items: [item], index: 0, state: startShop(item), results: [], holiday: stage };
+      open("shop-play");
+      holidayReplay(true);
+    } else {
+      const story = kind === "story";
+      const exclude = [...run.seen, previous?.key];
+      const fact = story ? pickStoryFact(math, index === 2 ? "add" : "sub", { exclude })
+        : pickFact(math, index === 1 && stage.questionIndex === 2 ? Math.max(0, math.level - 1) : math.level, { exclude });
+      mathPlay = { facts: [fact], index: 0, state: startMathQuestion(fact), results: [], story, holiday: stage };
+      open("math-play");
+      holidayReplay(true);
+    }
+    return;
+  }
+  const question = makeQuestion(progress, { kind, day: today(), preferredTarget, excludeTargets: run.seen, previousTarget: run.seen.at(-1) || previous?.target });
+  if (!question) {
+    settleHoliday(stage, "skipped", "");
+    openHolidayStage();
+    return;
+  }
+  practice = newPractice(question);
+  practice.holiday = stage;
+  open("play");
+  holidayReplay(kind !== "bubble" || stage.questionIndex === 0);
+}
+
+function holidayNext() {
+  if (screen === "play" && practice?.holiday && practice.state.outcome) return openHolidayStage(practice.state.question);
+  if (screen === "math-play" && mathPlay?.holiday && mathPlay.state.outcome) return openHolidayStage(mathPlay.state.fact);
+  if (screen === "shop-play" && shopPlay?.holiday && shopPlay.state.outcome) return openHolidayStage(shopPlay.state.item);
+}
+
+function skipHolidayMath() {
+  const stage = screen === "math-play" ? mathPlay : screen === "shop-play" ? shopPlay : null;
+  if (!stage?.holiday || stage.state.outcome) return;
+  settleHoliday(stage.holiday, "skipped", stage.state.fact?.key ?? stage.state.item.name);
+  openHolidayStage(stage.state.fact ?? stage.state.item);
+}
+
+function holidayStageLabel(stage) {
+  return `${holidayTitle[holidaySubject]}闖關 · 第 ${stage.index + 1} / ${holidayRun().stages.length} 關`
+    + (stage.count > 1 ? ` · 第 ${stage.questionIndex + 1} / ${stage.count} 題` : "");
+}
+
+function holidayStageHeader(title, stage, fallback) {
+  if (!stage) return fallback;
+  return activityHeader(title, holidayStageLabel(stage), "⏸️ 先休息")
+    + stepBar(stage.index + 1, holidayRun().stages.length, "關");
 }
 
 function startWeekend() {
@@ -1629,10 +2142,15 @@ function startPractice(kind, followUp) {
     open("choose");
     return;
   }
-  practice = { kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
-  if (kind === "trace") practice.trace = { strokes: [], input: startTraceInput(), meter: 0, message: null, cleared: 0 };
+  practice = newPractice(question);
   open("play");
   announceQuestion();
+}
+
+function newPractice(question) {
+  const data = { kind: question.kind, state: startQuestion(question), cueVisible: false, audioError: false, retry: null, earned: false };
+  if (question.kind === "trace") data.trace = { strokes: [], input: startTraceInput(), meter: 0, message: null, cleared: 0 };
+  return data;
 }
 
 let chimeContext;
@@ -1663,7 +2181,9 @@ function completePractice() {
   const { kind, state } = practice;
   practice.earned = recordPractice(progress, { kind, target: state.question.target, outcome: state.outcome, day: today() });
   if (practice.round && practice.earned && summary?.games) summary.games.push(state.question.target);
-  save();
+  if (practice.holiday) {
+    settleHoliday(practice.holiday, state.outcome, state.question.target, true);
+  } else save();
   if (practice.earned) playChime();
   if (state.outcome === "shown") {
     // 看答案：單一注音播教育部錄音，拼注音和聲調念例詞（聲調再說走向）。只播這一則。
@@ -1677,7 +2197,9 @@ function completePractice() {
     // 他還不識字，用語音請他開口念；等提示音結束再說。
     const words = sayItSpeech[state.outcome];
     const example = kind === "blend" ? `${state.question.prompt.focus}。` : kind === "tone" ? `${state.question.prompt.speech}。` : "";
-    speak(example + words, practice.earned ? 650 : 150);
+    const delay = practice.earned ? 650 : 150;
+    if (practice.holiday) holidayFeedback(words, practice.holiday, state.outcome, delay);
+    else speak(example + words, delay);
   }
   // 雙音答錯過的那一對，下一題優先再出。
   practice.retry = kind === "contrast" && state.outcome !== "first" ? state.question.prompt.pair : null;
@@ -1709,14 +2231,16 @@ function guess(symbol) {
   render();
   // 答錯後出現「一起找找看／看看答案」，畫面矮時先捲到看得到它們。
   app.querySelector('.exercise-panel [data-action="show-answer"]')?.scrollIntoView({ block: "nearest" });
-  focusButton(practice.state.question.prompt.audio ? "listen-question" : "cue");
+  focusButton(practice.state.question.prompt.audio ? practice.holiday ? "holiday-replay" : "listen-question" : "cue");
 }
 
 // 答錯後的短提示（和畫面上的狀態文字同一句）。先停掉正在播的錄音，免得兩個聲音疊在一起。
 function speakRetry() {
   const { state } = practice;
   if (sound) sound.pause();
-  speak(practiceRetrySpeech(state.question, state.step ?? 0));
+  const nudge = practiceRetrySpeech(state.question, state.step ?? 0);
+  if (practice.holiday) holidaySpeak("別急，小狐狸陪你再試一次。" + nudge, undefined, "hint");
+  else speak(nudge);
 }
 
 function showAnswer() {
@@ -1729,6 +2253,11 @@ function showAnswer() {
 function skipQuestion() {
   const after = finishQuestion(practice.state, "skipped");
   if (after === practice.state) return;
+  if (practice.holiday) {
+    settleHoliday(practice.holiday, "skipped", after.question.target);
+    openHolidayStage(after.question);
+    return;
+  }
   if (practice.round) {
     roundQuestion(practice.round.index + 1);
     return;
@@ -1738,7 +2267,7 @@ function skipQuestion() {
   inform("沒關係，換一個玩法或下次再玩。");
 }
 
-function playClip(file, onError) {
+function playClip(file, onError, onEnd) {
   if (sound) sound.pause();
   stopSpeech();
   let failed = false;
@@ -1749,6 +2278,7 @@ function playClip(file, onError) {
   };
   sound = new Audio("./assets/audio/" + file);
   sound.addEventListener("error", fail, { once: true });
+  if (onEnd) sound.addEventListener("ended", () => { if (!failed) onEnd(); }, { once: true });
   sound.play().catch(error => {
     if (error.name !== "AbortError") fail();
   });
@@ -1818,19 +2348,23 @@ function answerMathKey(value) {
   mathPlay.state = after;
   if (after.outcome === null) {
     render();
-    speak("我們一起數一數，再選一次。");
+    if (mathPlay.holiday) holidaySpeak("慢慢來。小狐狸陪你一個一個數，再選一次。", undefined, "hint");
+    else speak("我們一起數一數，再選一次。");
     return;
   }
-  if (!mathPlay.story) {
+  if (mathPlay.holiday) settleHoliday(mathPlay.holiday, after.outcome, after.fact.key);
+  else if (!mathPlay.story) {
     recordMath(math, after.fact, after.outcome, today());
     saveMath();
   }
   const caption = mathCaption(after);
   mathPlay.results.push({ key: after.fact.key, level: after.fact.level, outcome: after.outcome });
   if (after.outcome !== "shown") playChime();
-  speak(caption, after.outcome === "shown" ? 100 : 600);
+  const delay = after.outcome === "shown" ? 100 : 600;
+  if (mathPlay.holiday) holidayFeedback(caption, mathPlay.holiday, after.outcome, delay);
+  else speak(caption, delay);
   render();
-  revealButton(mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");
+  revealButton(mathPlay.holiday ? "holiday-next" : mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");
 }
 
 function finishMath() {
@@ -1849,6 +2383,65 @@ const actions = {
   home: () => open("home"),
   progress: () => open("progress"),
   weekend: startWeekend,
+  holiday: startHoliday,
+  "holiday-next": holidayNext,
+  "sound-home-start": startSoundHome,
+  "sound-home-hear": () => hearSoundHomeQuestion(),
+  "sound-home-roof": listenToRoof,
+  "sound-home-pick": sendSoundHome,
+  "sound-home-next": nextSoundHome,
+  "sound-home-exit": () => {
+    if (!["sound-home", "sound-home-done"].includes(screen)) return;
+    soundHome = null;
+    openHolidayResult();
+  },
+  "holiday-replay": () => holidayReplay(),
+  "holiday-test-sound": playHolidayCheck,
+  "holiday-sound-next": mode => {
+    if (screen !== "holiday-sound-check"
+      || (holidaySoundCheck?.status !== "ready" && !(mode === "adult" && holidaySoundCheck?.status === "error"))) return;
+    holidaySoundChecked = true;
+    try { sessionStorage.setItem("zhuyin-holiday-sound-ok", "yes"); } catch {}
+    startHoliday(holidaySubject);
+  },
+  "holiday-adult-read": () => {
+    const owner = holidayAudioOwner();
+    if (!owner || owner.holiday.audio !== "error") return;
+    owner.holiday.audio = "ready";
+    render();
+  },
+  "holiday-demo-hear": () => {
+    if (screen === "holiday-demo") holidaySpeak(holidayDemo.tried ? "做到了！按三角形開始這一關。" : holidayDemoWords());
+  },
+  "holiday-demo-try": () => {
+    if (screen !== "holiday-demo" || holidayDemo.tried) return;
+    holidayDemo.tried = true;
+    render();
+    focusButton("holiday-demo-next");
+    holidaySpeak("做到了！按三角形開始這一關。");
+  },
+  "holiday-demo-next": () => {
+    if (screen !== "holiday-demo" || !holidayDemo.tried) return;
+    holidayDemoSeen.add(holidayDemo.kind);
+    try { localStorage.setItem("zhuyin-demo-" + holidayDemo.kind, "yes"); } catch {}
+    openHolidayStage();
+  },
+  "holiday-trace-help": () => {
+    if (!practice?.holiday || practice.kind !== "trace" || practice.state.outcome) return;
+    practice.state = solveQuestion(practice.state, true);
+    completePractice();
+  },
+  "holiday-math-skip": skipHolidayMath,
+  "holiday-retry": () => {
+    holidayData.runs[holidaySubject] = retryHoliday(holidayRun());
+    saveHoliday();
+    openHolidayStage();
+  },
+  "holiday-report": subject => {
+    if (!Object.hasOwn(holidayTitle, subject) || !holidayData.latest[subject]) return;
+    holidaySubject = subject;
+    open("holiday-done");
+  },
   play: () => startPractice("listen", false),
   choose: () => open("choose"),
   mode: kind => (kind === "memory" ? startMemoryGame() : startPractice(kind, false)),
@@ -1865,9 +2458,17 @@ const actions = {
     render();
   },
   "next-question": () => startPractice(practice.kind, true),
-  "swap-question": () => practice.round
-    ? roundQuestion(practice.round.index)
-    : startPractice(practice.kind, true),
+  "swap-question": () => {
+    if (practice.holiday) {
+      if (!practice.state.outcome) openHolidayStage(practice.state.question);
+      else {
+        practice.audioError = false;
+        render();
+        revealButton("holiday-next");
+      }
+    } else if (practice.round) roundQuestion(practice.round.index);
+    else startPractice(practice.kind, true);
+  },
   "round-next": () => roundQuestion(practice.round.index + 1),
   "round-end": endRound,
   "retry-audio": retryAudio,
@@ -2004,7 +2605,7 @@ document.addEventListener("change", event => {
 
 document.addEventListener("click", event => {
   const target = event.target.closest("button[data-action]");
-  if (!target || target.disabled) return;
+  if (!target || target.disabled || holidayBlocks(target.dataset.action)) return;
   unlockSpeech();
   actions[target.dataset.action]?.(target.dataset.value);
 });

@@ -97,3 +97,31 @@ export const sayItSpeech = {
   hint: "找到了！換你大聲念一次。",
   shown: "答案在這裡，我們一起念一次。",
 };
+
+// 只有假日闖關的旁白使用這些語氣。注音示範一律用原本的錄音。
+export const foxDelivery = {
+  guide: { rate: 0.88, pitch: 1.04 },
+  hint: { rate: 0.84, pitch: 1.02 },
+  cheer: { rate: 0.92, pitch: 1.10 },
+  rest: { rate: 0.85, pitch: 1.03 },
+};
+
+export const foxIntros = {
+  bubble: "噓，泡泡裡藏了一個聲音！聽一聽，再戳對的泡泡。",
+  picture: "小狐狸找到一張圖！",
+  trace: "換手指上場囉！跟著淺色的注音，慢慢描一遍。",
+  hunt: "尋寶時間！找一樣東西，名字開頭是這個音。找不到，說一個詞也可以。",
+  count: "來數數看！",
+  add: "草莓送來囉！",
+  sub: "小狐狸肚子餓啦！",
+  shop: "叮咚，小商店開門囉！",
+};
+
+export function foxFeedback(words, { outcome, questionIndex = 0, done = false, endOfStage = false } = {}) {
+  const praise = ["好耶！", "就是這樣！", "做得好！"];
+  const prefix = outcome === "hint" ? "再試一次就做到啦！" : outcome === "shown" ? "" : praise[questionIndex % praise.length];
+  const next = endOfStage && !done ? "這一關完成了！按三角形去下一關。" :
+    done ? "按三角形，看看小狐狸在等你做什麼。" :
+    questionIndex === 0 ? "按三角形玩下一題。" : "";
+  return prefix + words + next;
+}

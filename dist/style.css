@@ -457,3 +457,33 @@ p { line-height: 1.7; }
   .bubble-sky { gap: 10px 22px; padding: 10px; }
   .game-option.bubble { width: 96px; }
 }
+
+/* 假日闖關是首頁主入口，原字卡流程保留為次要按鈕。 */
+.holiday-home-actions {
+  justify-content: flex-start;
+  align-items: center;
+}
+.holiday-report li { display: flex; flex-wrap: wrap; gap: .2rem 1rem; justify-content: space-between; }
+
+/* 假日引導：不用看字也能認出操作，文字仍留給家長。 */
+.holiday-replay { min-height: 48px; }
+.holiday-big-icon { text-align: center; font-size: clamp(4rem, 10vw, 7rem); margin: .2em 0; }
+.holiday-child-result .actions { justify-content: center; }
+.holiday-dots { display: block; font-size: .58rem; line-height: 1.3; letter-spacing: .04em; overflow-wrap: anywhere; }
+
+.holiday-other-actions { margin-top: .85rem; }
+.holiday-other-actions > summary { cursor: pointer; font-size: .92rem; }
+.holiday-other-actions > .actions { margin-top: .55rem; justify-content: flex-start; }
+.holiday-demo-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .6rem; text-align: center; }
+.holiday-demo-symbol, .holiday-demo-touch { font-size: clamp(1.55rem, 6vw, 3rem); margin: .35rem 0; }
+.holiday-demo-touch { min-width: 66px; min-height: 66px; }
+
+.sound-home-panel { text-align: center; }
+.sound-home-panel figure { margin: 0 auto .5rem; }
+.sound-home-panel img { display: block; height: clamp(100px, 25vh, 168px); width: auto; margin: 0 auto; }
+.sound-home-houses { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .65rem; margin: .75rem auto 0; max-width: 510px; }
+.sound-home-card { display: grid; align-content: start; gap: .45rem; min-width: 0; padding: .45rem; background: #f6ecff; border-radius: 1rem; }
+.sound-home-card-1 { background: #e6f4fa; }
+.sound-home-card button { justify-content: center; padding-inline: .4rem; }
+.sound-home-card .sound-home-door { display: flex; gap: .38rem; align-items: center; min-height: 64px; font-size: clamp(1.35rem, 7vw, 2.6rem); }
+.sound-home-card .is-home { color: #265735; background: #d7ecdb; border-color: #6ca67a; opacity: 1; }

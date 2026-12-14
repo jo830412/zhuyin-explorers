@@ -82,10 +82,16 @@ function withDistractors(target, learned, random) {
   return shuffleWith([target, ...others], random);
 }
 
-function listenQuestion(progress, { day, previousTarget, random }) {
+function freshTargets(targets, previousTarget, excludeTargets = [], preferredTarget) {
+  if (targets.includes(preferredTarget)) return [preferredTarget];
+  const fresh = targets.filter(target => !excludeTargets.includes(target));
+  return avoid(fresh.length ? fresh : targets, previousTarget);
+}
+
+function listenQuestion(progress, { day, previousTarget, excludeTargets, preferredTarget, random }) {
   const learned = learnedSymbols(progress);
   if (learned.length < 2) return null;
-  const target = weightedPick(avoid(learned, previousTarget), symbol => focusWeight(progress, symbol, day), random);
+  const target = weightedPick(freshTargets(learned, previousTarget, excludeTargets, preferredTarget), symbol => focusWeight(progress, symbol, day), random);
   const card = cardBySymbol[target];
   return {
     kind: "listen", target, choices: withDistractors(target, learned, random),
@@ -146,12 +152,12 @@ function memoryQuestion(progress, { day, random }) {
   return { kind: "memory", target: chosen[0], choices: [], cards: shuffleWith(cards, random) };
 }
 
-function pictureQuestion(progress, { day, previousTarget, random }) {
+function pictureQuestion(progress, { day, previousTarget, excludeTargets, preferredTarget, random }) {
   const learned = learnedSymbols(progress);
   if (learned.length < 2) return null;
   const items = pictureItems.filter(item => learned.includes(item.symbol));
   if (!items.length) return null;
-  const targets = avoid([...new Set(items.map(item => item.symbol))], previousTarget);
+  const targets = freshTargets([...new Set(items.map(item => item.symbol))], previousTarget, excludeTargets, preferredTarget);
   const target = weightedPick(targets, symbol => focusWeight(progress, symbol, day), random);
   const item = pick(items.filter(candidate => candidate.symbol === target), random);
   return {
@@ -239,7 +245,7 @@ const builders = {
 
 /**
  * 出一題。回傳 { kind, target, choices, prompt }，素材或已學符號不足時回傳 null。
- * options: { kind, day, previousTarget?, previousReading?, retry?, random? }
+ * options: { kind, day, previousTarget?, previousReading?, excludeTargets?, retry?, random? }
  * retry 是上一題答錯過的雙音組，下一回合優先再出。
  */
 export function makeQuestion(progress, options = {}) {
@@ -322,4 +328,31 @@ export function solveQuestion(state, helped = false) {
 export function finishQuestion(state, outcome) {
   if (!state || state.outcome !== null || !finishable.includes(outcome)) return state;
   return { ...state, outcome };
+}
+
+// 獨立加玩：同一對已學的音，兩邊都出過一次，再回頭複習第一個音。
+export function soundHomePairs(progress) {
+  const learned = learnedSymbols(progress);
+  return contrastPairs.filter(pair => pair.every(symbol => learned.includes(symbol)
+    && pictureItems.some(item => item.symbol === symbol)));
+}
+
+export function makeSoundHomeRound(progress, { day, random = Math.random } = {}) {
+  const pairs = soundHomePairs(progress);
+  if (!pairs.length) return null;
+  const weight = pair => pair.reduce((sum, symbol) => sum + focusWeight(progress, symbol, day), 0);
+  const pair = pairs.reduce((best, candidate) => weight(candidate) > weight(best) ? candidate : best);
+  const houses = shuffleWith(pair, random);
+  const [first, second] = shuffleWith(pair, random);
+  const items = [first, second, first].map(symbol =>
+    pick(pictureItems.filter(item => item.symbol === symbol), random));
+  return { houses, items };
+}
+
+export const startSoundHomeQuestion = item => ({ item, missed: null, outcome: null });
+
+export function answerSoundHome(state, houses, symbol) {
+  if (state.outcome || !houses.includes(symbol)) return state;
+  if (symbol === state.item.symbol) return { ...state, outcome: state.missed ? "helped" : "found" };
+  return state.missed === symbol ? state : { ...state, missed: symbol };
 }
