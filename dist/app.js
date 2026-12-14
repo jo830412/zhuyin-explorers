@@ -25,6 +25,7 @@ import {
   recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn, countedKinds,
 } from "./math.js";
 import { writeAll, readSaved } from "./storage.js";
+import { foxRecording } from "./fox-recordings.js";
 import { holidayStorageKey, holidayPass, makeHoliday, readHoliday, currentHolidayIndex, finishHolidayQuestion, holidayIsPractice, holidayQuestionPlan, holidayScore, retryHoliday, holidayResumeSubject } from "./holiday.js";
 
 const app = document.querySelector("#app");
@@ -192,12 +193,24 @@ function speakButton(text, label = "聽例詞") {
   return button("speak", icon("sound") + label, "soft button-speak", escapeHtml(text));
 }
 
+// The holiday route uses the same premade audio on Windows and iPad.
+function speakFox(text, delay = 0, onError, onEnd, delivery) {
+  const uri = foxRecording(speakable(text));
+  if (!uri) return speak(text, delay, onError, onEnd, delivery);
+  if (!settings.speech) return false;
+  clearTimeout(speechTimer);
+  const play = () => playClip(uri, onError ?? (() => {}), onEnd, true);
+  if (delay) speechTimer = setTimeout(play, delay);
+  else play();
+  return true;
+}
+
 function holidaySpeak(words, onEnd, mood = "guide") {
   const fallback = () => {
     inform("這台裝置現在沒有朗讀聲音，請大人幫忙念題，或到家長進度打開華語朗讀。");
     onEnd?.();
   };
-  if (!speak(words, 0, fallback, onEnd, foxDelivery[mood])) fallback();
+  if (!speakFox(words, 0, fallback, onEnd, foxDelivery[mood])) fallback();
 }
 
 function holidayFeedback(words, stage, outcome, delay) {
@@ -205,7 +218,7 @@ function holidayFeedback(words, stage, outcome, delay) {
   const line = foxFeedback(words, {
     outcome, questionIndex: stage.questionIndex, done: next === null, endOfStage: next !== stage.index,
   });
-  speak(line, delay, undefined, undefined, foxDelivery[outcome === "first" ? "cheer" : "guide"]);
+  speakFox(line, delay, undefined, undefined, foxDelivery[outcome === "first" ? "cheer" : "guide"]);
 }
 
 function open(screenName) {
@@ -1403,14 +1416,15 @@ function payShopNow() {
   const caption = shopCaption(after);
   if (after.outcome === null) {
     render();
-    speak(caption);
+    if (shopPlay.holiday) speakFox(caption);
+    else speak(caption);
     return;
   }
   shopPlay.results.push({ key: after.item.name, level: 0, outcome: after.outcome });
   if (shopPlay.holiday) settleHoliday(shopPlay.holiday, after.outcome, after.item.name);
   if (after.outcome !== "shown") playChime();
   const delay = after.outcome === "shown" ? 100 : 600;
-  if (shopPlay.holiday) holidayFeedback(caption, shopPlay.holiday, after.outcome, delay);
+  if (shopPlay.holiday) speakFox(after.outcome === "shown" ? "一起看看怎麼付錢。" : "買到了！", delay);
   else speak(caption, delay);
   render();
   revealButton(shopPlay.holiday ? "holiday-next" : shopPlay.index + 1 < shopPlay.items.length ? "shop-next" : "shop-finish");
@@ -1608,7 +1622,7 @@ function playHolidayCheck() {
   };
   clearTimeout(holidayAudioTimer);
   holidayAudioTimer = setTimeout(() => finish("error"), 10000);
-  if (!speak("嗨，我是小狐狸。聽得到我嗎？聽到就按三角形。", 0,
+  if (!speakFox("嗨，我是小狐狸。聽得到我嗎？聽到就按三角形。", 0,
     () => finish("error"), () => finish("ready"), foxDelivery.guide)) finish("error");
 }
 
@@ -1833,7 +1847,7 @@ function hearSoundHomeQuestion(intro = false) {
   const clue = pictureQuestionSpeech(soundHome.state.item);
   const words = intro ? "聽圖卡，再送它回對的小屋。兩間小屋都能按喇叭聽聲音。" + clue : clue;
   gateHolidayAudio(soundHome, (ok, bad) => {
-    if (!speak(words, 0, bad, ok, foxDelivery.guide)) bad();
+    if (!speakFox(words, 0, bad, ok, foxDelivery.guide)) bad();
   });
 }
 
@@ -1871,18 +1885,16 @@ function holidayReplay(announce = false) {
   if (screen === "holiday-child-done") return holidaySpeak(holidayChildResult().words, undefined, "rest");
   if (screen === "math-play" && mathPlay?.holiday) {
     const fact = mathPlay.state.fact;
-    const intro = announce && mathPlay.holiday.questionIndex === 0 ? foxIntros[fact.story ? fact.type : "count"] : "";
     const owner = holidayAudioOwner();
     if (owner) return gateHolidayAudio(owner, (ok, bad) => {
-      if (!speak(intro + mathQuestionSpeech(fact), 0, bad, ok, foxDelivery.guide)) bad();
+      if (!speakFox(mathQuestionSpeech(fact), 0, bad, ok, foxDelivery.guide)) bad();
     });
     return holidaySpeak(mathQuestionSpeech(fact));
   }
   if (screen === "shop-play" && shopPlay?.holiday) {
-    const intro = announce && shopPlay.holiday.questionIndex === 0 ? foxIntros.shop : "";
     const owner = holidayAudioOwner();
     if (owner) return gateHolidayAudio(owner, (ok, bad) => {
-      if (!speak(intro + shopSpeech(shopPlay.state.item), 0, bad, ok, foxDelivery.guide)) bad();
+      if (!speakFox(shopSpeech(shopPlay.state.item), 0, bad, ok, foxDelivery.guide)) bad();
     });
     return holidaySpeak(shopSpeech(shopPlay.state.item));
   }
@@ -1893,14 +1905,13 @@ function holidayReplay(announce = false) {
       const clip = () => {
         if (current()) playClip(active.state.question.prompt.audio, bad, ok);
       };
-      if (!announce || !speak(foxIntros.bubble, 0, clip, clip, foxDelivery.guide)) clip();
+      if (!announce || !speakFox(foxIntros.bubble, 0, clip, clip, foxDelivery.guide)) clip();
     });
   }
   if (practice.kind === "picture") {
-    const intro = announce && practice.holiday.questionIndex === 0 ? foxIntros.picture : "";
     const owner = holidayAudioOwner();
     if (owner) return gateHolidayAudio(owner, (ok, bad) => {
-      if (!speak(intro + pictureQuestionSpeech(owner.state.question.prompt), 0, bad, ok, foxDelivery.guide)) bad();
+      if (!speakFox(pictureQuestionSpeech(owner.state.question.prompt), 0, bad, ok, foxDelivery.guide)) bad();
     });
     return;
   }
@@ -2239,7 +2250,7 @@ function speakRetry() {
   const { state } = practice;
   if (sound) sound.pause();
   const nudge = practiceRetrySpeech(state.question, state.step ?? 0);
-  if (practice.holiday) holidaySpeak("別急，小狐狸陪你再試一次。" + nudge, undefined, "hint");
+  if (practice.holiday) holidaySpeak("別急，我們再聽一次，再選一個。", undefined, "hint");
   else speak(nudge);
 }
 
@@ -2267,7 +2278,7 @@ function skipQuestion() {
   inform("沒關係，換一個玩法或下次再玩。");
 }
 
-function playClip(file, onError, onEnd) {
+function playClip(file, onError, onEnd, readyUrl = false) {
   if (sound) sound.pause();
   stopSpeech();
   let failed = false;
@@ -2276,7 +2287,7 @@ function playClip(file, onError, onEnd) {
     failed = true;
     onError();
   };
-  sound = new Audio("./assets/audio/" + file);
+  sound = new Audio(readyUrl ? file : "./assets/audio/" + file);
   sound.addEventListener("error", fail, { once: true });
   if (onEnd) sound.addEventListener("ended", () => { if (!failed) onEnd(); }, { once: true });
   sound.play().catch(error => {
@@ -2361,7 +2372,7 @@ function answerMathKey(value) {
   mathPlay.results.push({ key: after.fact.key, level: after.fact.level, outcome: after.outcome });
   if (after.outcome !== "shown") playChime();
   const delay = after.outcome === "shown" ? 100 : 600;
-  if (mathPlay.holiday) holidayFeedback(caption, mathPlay.holiday, after.outcome, delay);
+  if (mathPlay.holiday) speakFox(mathAnswerSpeech(after.fact), delay);
   else speak(caption, delay);
   render();
   revealButton(mathPlay.holiday ? "holiday-next" : mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");

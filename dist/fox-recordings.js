@@ -1,0 +1,25 @@
+// Prerendered holiday narration; see docs/fox-voice.md.
+import pack0 from "./assets/fox-voice/pack-00.js";
+import pack1 from "./assets/fox-voice/pack-01.js";
+import pack2 from "./assets/fox-voice/pack-02.js";
+import pack3 from "./assets/fox-voice/pack-03.js";
+import pack4 from "./assets/fox-voice/pack-04.js";
+import pack5 from "./assets/fox-voice/pack-05.js";
+import pack6 from "./assets/fox-voice/pack-06.js";
+import pack7 from "./assets/fox-voice/pack-07.js";
+import pack8 from "./assets/fox-voice/pack-08.js";
+import pack9 from "./assets/fox-voice/pack-09.js";
+import pack10 from "./assets/fox-voice/pack-10.js";
+import pack11 from "./assets/fox-voice/pack-11.js";
+import pack12 from "./assets/fox-voice/pack-12.js";
+import pack13 from "./assets/fox-voice/pack-13.js";
+import pack14 from "./assets/fox-voice/pack-14.js";
+import pack15 from "./assets/fox-voice/pack-15.js";
+import pack16 from "./assets/fox-voice/pack-16.js";
+import pack17 from "./assets/fox-voice/pack-17.js";
+import pack18 from "./assets/fox-voice/pack-18.js";
+import pack19 from "./assets/fox-voice/pack-19.js";
+import pack20 from "./assets/fox-voice/pack-20.js";
+import pack21 from "./assets/fox-voice/pack-21.js";
+const recordings = Object.assign(Object.create(null), pack0, pack1, pack2, pack3, pack4, pack5, pack6, pack7, pack8, pack9, pack10, pack11, pack12, pack13, pack14, pack15, pack16, pack17, pack18, pack19, pack20, pack21);
+export const foxRecording = text => Object.hasOwn(recordings, text) ? "data:audio/mpeg;base64," + recordings[text] : null;
