@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeQuestion } from "../dist/practice.js";
-import { createProgress, markLearned } from "../dist/learning.js";
+import { createProgress, markLearned, soundsLearnedThisWeek } from "../dist/learning.js";
 import { createMathProgress, pickStoryFact } from "../dist/math.js";
-import { makeHoliday, currentHolidayIndex, holidayResumeSubject, holidayQuestionPlan, finishHolidayQuestion, holidayScore, retryHoliday, readHoliday } from "../dist/holiday.js";
+import { makeHoliday, currentHolidayIndex, holidayResumeSubject, holidayQuestionPlan, holidayQuestionTarget, finishHolidayQuestion, holidayScore, retryHoliday, readHoliday } from "../dist/holiday.js";
 
 const restore = saved => readHoliday({ getItem: () => JSON.stringify(saved) });
 const mathRun = () => makeHoliday(createProgress(), "math");
@@ -11,6 +11,41 @@ const finish = (run, answers) => answers.reduce((result, answer) =>
   finishHolidayQuestion(result, currentHolidayIndex(result), result.partial.length, answer, String(result.partial.length)), run);
 const finishWholeStages = (run, answers) => answers.reduce((result, answer) =>
   finish(result, Array(result.counts[currentHolidayIndex(result)]).fill(answer)), run);
+
+test("this week's cards use Monday through today, including older session-only records", () => {
+  const progress = createProgress();
+  markLearned(progress, "ㄋ", "2026-12-20");
+  markLearned(progress, "ㄌ", "2026-12-21");
+  markLearned(progress, "ㄍ", "2026-12-24");
+  markLearned(progress, "ㄎ", "2026-12-25");
+  progress.entries.ㄅ = {};
+  progress.sessions.push({ date: "2026-12-23", learned: ["ㄅ"] });
+  assert.deepEqual(soundsLearnedThisWeek(progress, "2026-12-24"), ["ㄌ", "ㄍ", "ㄅ"]);
+  assert.deepEqual(soundsLearnedThisWeek(progress, "2026-12-28"), []);
+});
+
+test("holiday listening includes the new cards and keeps a question for an older sound", () => {
+  const progress = createProgress();
+  const newSounds = ["ㄋ", "ㄌ", "ㄍ", "ㄎ"];
+  for (const symbol of newSounds) markLearned(progress, symbol, "2026-12-24");
+  let run = makeHoliday(progress, "zhuyin", newSounds);
+  assert.equal(run.counts[0], 5);
+
+  const issued = [];
+  for (const position of holidayQuestionPlan(run, 0)) {
+    const question = makeQuestion(progress, { kind: "bubble", day: "2026-12-24",
+      preferredTarget: holidayQuestionTarget(run, 0, position), excludeTargets: run.seen, random: () => 0.99 });
+    issued.push(question.target);
+    const outcome = position === 1 ? "hint" : "first";
+    run = finishHolidayQuestion(run, 0, position, outcome, question.target);
+    run = restore({ runs: { zhuyin: run } }).runs.zhuyin;
+  }
+  assert.deepEqual(issued.slice(0, 4), newSounds);
+  assert.ok(["ㄈ", "ㄊ"].includes(issued[4]));
+  const retry = retryHoliday(finishWholeStages(run, ["shown", "first", "first"]));
+  assert.equal(holidayQuestionTarget(retry, 0, 1), "ㄌ");
+  assert.equal(holidayQuestionTarget(retry, 0, 4), issued[4]);
+});
 
 test("holiday routes have 10 Zhuyin and 15 math tasks without editing existing progress", () => {
   const progress = createProgress();

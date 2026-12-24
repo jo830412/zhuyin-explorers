@@ -1,4 +1,5 @@
 import { practiceAvailability } from "./practice.js";
+import { cardBySymbol } from "./learning.js";
 
 export const holidayStorageKey = "zhuyin-holiday-scores-v1";
 export const holidayPass = 80;
@@ -7,6 +8,7 @@ const route = {
   math: ["count", "count", "story", "story", "shop"],
 };
 const size = { bubble: 4, picture: 4, trace: 1, hunt: 1, count: 3, story: 3, shop: 3 };
+const stageSize = (kind, newCount) => kind === "bubble" ? Math.max(size.bubble, newCount + 1) : size[kind];
 const points = { first: 100, hint: 50, shown: 0, skipped: 0 };
 const isKey = key => typeof key === "string" && key.length <= 120;
 export const holidayIsPractice = (run, index) => run.child === true && ["trace", "hunt"].includes(run.stages[index]);
@@ -14,9 +16,11 @@ const hasOutcome = outcome => typeof outcome === "string" && Object.hasOwn(point
 const average = answers => answers.reduce((sum, answer) => sum + points[answer], 0) / answers.length;
 export const emptyHoliday = () => ({ runs: {}, latest: {} });
 
-export function makeHoliday(progress, subject = "zhuyin") {
+export function makeHoliday(progress, subject = "zhuyin", newSounds = []) {
   const stages = route[subject].filter(kind => subject === "math" || practiceAvailability(progress, kind).ready);
-  return { child: true, keys: stages.map(() => null), stages, counts: stages.map(kind => size[kind]), results: stages.map(() => null),
+  const focus = stages.includes("bubble") ? newSounds : [];
+  return { child: true, keys: stages.map(() => null), stages, counts: stages.map(kind => stageSize(kind, focus.length)),
+    ...(focus.length ? { newSounds: [...focus] } : {}), results: stages.map(() => null),
     pending: stages.map((_, i) => i), partial: [], seen: [], attempt: 1 };
 }
 
@@ -27,11 +31,17 @@ function restoreRun(saved, subject, finished = false) {
     ? { ...saved, counts: saved.stages.map(() => 1), results: saved.results.map(value => value === null ? null : [value]), partial: [], seen: [] }
     : saved;
   const expected = route[subject].filter(kind => run.stages.includes(kind));
+  const focus = run.newSounds;
+  const validFocus = focus === undefined || (run.child === true && expected.includes("bubble")
+    && Array.isArray(focus) && focus.length > 0 && new Set(focus).size === focus.length
+    && focus.every(symbol => typeof symbol === "string" && Object.hasOwn(cardBySymbol, symbol)));
   const valid = run.stages.length === expected.length && expected.every((kind, i) => kind === run.stages[i])
     && (subject !== "math" || expected.length === route.math.length)
     && Number.isSafeInteger(run.attempt) && run.attempt >= 1
+    && validFocus
     && Array.isArray(run.counts) && run.counts.length === expected.length
-    && run.counts.every((count, i) => count === 1 || count === size[expected[i]])
+    && run.counts.every((count, i) => count === stageSize(expected[i], focus?.length ?? 0)
+      || (count === 1 && (expected[i] !== "bubble" || !focus)))
     && run.results.length === expected.length && run.results.every((answers, i) =>
       answers === null || (Array.isArray(answers) && answers.length === run.counts[i] && answers.every(hasOutcome)))
     && run.pending.every((i, n, pending) => Number.isInteger(i) && i >= 0 && i < expected.length && (n === 0 || i > pending[n - 1]))
@@ -73,6 +83,11 @@ export function holidayQuestionPlan(run, index) {
   const prior = run.results[index];
   return Array.from({ length: run.counts[index] }, (_, i) => i)
     .filter(i => !run.child || run.attempt === 1 || prior === null || prior[i] !== "first");
+}
+
+/** 補練優先重出原題，第一輪的聽音題先帶到這週的每個新音。 */
+export function holidayQuestionTarget(run, index, position) {
+  return run.keys?.[index]?.[position] ?? (run.stages[index] === "bubble" ? run.newSounds?.[position] : undefined);
 }
 
 export function finishHolidayQuestion(run, index, questionIndex, outcome, key = "") {

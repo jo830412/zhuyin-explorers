@@ -2,7 +2,7 @@
 import {
   cards, cardBySymbol, createProgress, today, firstCards, makeReview, newCards,
   markLearned, recordRecall, skillLevel, exportProgress, parseProgress, validateProgress,
-  recordPractice, starsOn, dailyGoal, practiceSummary, recommendNewCount, stickerDays, awardStar,
+  recordPractice, starsOn, dailyGoal, practiceSummary, recommendNewCount, stickerDays, awardStar, soundsLearnedThisWeek,
 } from "./learning.js";
 import {
   practiceModes, makeQuestion, practiceAvailability, startQuestion, answerQuestion, finishQuestion, practiceFocus,
@@ -26,7 +26,10 @@ import {
 } from "./math.js";
 import { writeAll, readSaved } from "./storage.js";
 import { foxRecording } from "./fox-recordings.js";
-import { holidayStorageKey, holidayPass, makeHoliday, readHoliday, currentHolidayIndex, finishHolidayQuestion, holidayIsPractice, holidayQuestionPlan, holidayScore, retryHoliday, holidayResumeSubject } from "./holiday.js";
+import {
+  holidayStorageKey, holidayPass, makeHoliday, readHoliday, currentHolidayIndex, finishHolidayQuestion,
+  holidayIsPractice, holidayQuestionPlan, holidayQuestionTarget, holidayScore, retryHoliday, holidayResumeSubject,
+} from "./holiday.js";
 
 const app = document.querySelector("#app");
 const notice = document.querySelector("#notice");
@@ -516,7 +519,7 @@ function homeView() {
       <div class="hero-content">
         <p class="hero-meta">假日闖關 · 兩科合計約 20～25 分鐘</p>
         <h1 id="home-title" tabindex="-1"><span>週末來玩</span><span>注音吧！</span></h1>
-        <p class="hero-description">先聽音、看圖、描注音，再玩數字、草莓和小商店。每一關接著玩，累了可以先休息。</p>
+        <p class="hero-description">每週先認識新注音，再和學過的音一起闖關。玩完注音，還可以挑戰數學。</p>
         ${holidayHomeActions()}
       </div>
       <div class="hero-art" aria-hidden="true"><img src="./assets/fox.webp" alt="" width="1152" height="633" fetchpriority="high"></div>
@@ -652,18 +655,22 @@ function challengeDoneView() {
   </section>`;
 }
 
+function suggestedNewCount(draft) {
+  return recommendNewCount(progress, draft.reviews, today()) || (draft.forHoliday ? newCards(progress, 4).length : 0);
+}
+
 function readyView() {
   const draft = progress.draft;
   const available = newCards(progress, 4).length;
   const independent = draft.reviews.filter(result => result.outcome === "independent").length;
-  const recommended = recommendNewCount(progress, draft.reviews, today());
+  const recommended = suggestedNewCount(draft);
   const count = draft.count ?? recommended;
   const buttons = [1, 2, 3, 4].filter(n => n <= available).map(n =>
     `<button type="button" class="button button-outline choice" data-action="count" data-value="${n}" aria-pressed="${n === count}">${n} 個</button>`
   ).join("");
-  const advice = recommended
+  const advice = draft.forHoliday ? "學完這批字卡，就會接著開始假日闖關。" : recommended
     ? `建議 ${recommended} 個。也可以先休息，下次再學新音。`
-    : `${progress.lastSession.learned.join("、")} 才剛學過，建議今天只複習，讓他把這幾個音念熟。想學的話也可以選個數。`;
+    : `${progress.lastSession?.learned.join("、") ?? ""} 才剛學過，建議今天只複習，讓他把這幾個音念熟。想學的話也可以選個數。`;
   const learnFirst = Boolean(recommended || draft.count);
   return `<section class="activity">
     ${activityHeader("舊字卡複習完了", "週末練習", "稍後繼續")}
@@ -673,9 +680,9 @@ function readyView() {
         <p class="panel-copy">${advice}</p>
         <div class="choices" aria-label="今天學幾個新注音">${buttons}</div>
         <div class="actions">${learnFirst
-          ? button("learn", "開始學新注音", "primary") + button("finish", "今天只複習")
+          ? button("learn", "開始學新注音", "primary") + (draft.forHoliday ? "" : button("finish", "今天只複習"))
           : button("finish", "今天只複習", "primary") + button("learn", "還是要學新注音", "outline", "", true)}</div>`
-       : button("finish", "完成今日練習", "primary")}
+        : button("finish", draft.forHoliday ? "開始闖關" : "完成今日練習", "primary")}
     </div>
   </section>`;
 }
@@ -684,15 +691,18 @@ function learnView() {
   const draft = progress.draft;
   const current = draft.learned.length;
   const card = cardBySymbol[draft.learnQueue[current]];
+  const stage = draft.forHoliday ? "假日闖關 · 先學新字卡" : "週末練習 · 新字卡";
+  const last = current + 1 === draft.learnQueue.length;
   return `<section class="activity">
-    ${activityHeader("認識新注音", "週末練習 · 新字卡 " + (current + 1) + " / " + draft.learnQueue.length, "稍後繼續")}
+    ${activityHeader("認識新注音", `${stage} ${current + 1} / ${draft.learnQueue.length}`, "稍後繼續")}
     ${stepBar(current + 1, draft.learnQueue.length)}
     <div class="panel exercise-panel">
       <div class="big-symbol">${card.symbol}</div>
       ${cardHint(card)}
       ${listenButton(card.symbol)}
     </div>
-    <div class="actions">${button("learned", "這張練完了", "primary button-large")}${button("finish", "今天先到這裡")}</div>
+    <div class="actions">${button("learned", draft.forHoliday && last ? "學完了，開始闖關" : "這張練完了", "primary button-large")}
+      ${draft.forHoliday ? "" : button("finish", "今天先到這裡")}</div>
   </section>`;
 }
 
@@ -1579,17 +1589,18 @@ function render() {
 }
 
 function holidayHomeActions() {
-  const subject = holidayResumeSubject(holidayData, today());
+  const learning = progress.draft?.forHoliday;
+  const subject = learning ? "zhuyin" : holidayResumeSubject(holidayData, today());
   const run = holidayData.runs[subject];
-  const resume = Boolean(run && !holidayScore(run).passed) || subject === "math";
+  const resume = learning || Boolean(run && !holidayScore(run).passed) || subject === "math";
   const other = subject === "zhuyin" ? "math" : "zhuyin";
   return `<div class="actions holiday-home-actions">
     ${button("holiday", icon("play") + (resume ? "繼續玩" : "開始假日闖關"), "primary button-large", subject)}
+      ${learning ? "" : button("weekend", progress.draft ? "繼續週末字卡練習" : "週末字卡練習", "outline button-large")}
   </div>
   <details class="holiday-other-actions">
     <summary>其他玩法</summary>
-    <div class="actions">${button("holiday", holidayEntryLabel(other), "soft", other)}
-      ${button("weekend", progress.draft ? "繼續週末字卡練習" : "週末字卡練習")}</div>
+    <div class="actions">${button("holiday", holidayEntryLabel(other), "soft", other)}</div>
   </details>`;
 }
 
@@ -1937,7 +1948,20 @@ function startHoliday(subject) {
     return openHolidayResult();
   }
   if (!run?.pending.length) {
-    run = makeHoliday(progress, subject);
+    const weekly = subject === "zhuyin" ? soundsLearnedThisWeek(progress, today()) : [];
+    if (subject === "zhuyin") {
+      const upcoming = newCards(progress, 4);
+      const draft = progress.draft;
+      if (draft?.forHoliday || (upcoming.length && (!weekly.length || draft?.phase === "learn"))) {
+        progress.draft ??= { phase: "learn", reviewQueue: [], reviews: [], learnQueue: upcoming, learned: [] };
+        progress.draft.forHoliday = true;
+        if (progress.draft.count === 0) delete progress.draft.count;
+        save();
+        open(progress.draft.phase);
+        return;
+      }
+    }
+    run = makeHoliday(progress, subject, weekly);
     if (!run.stages.length) {
       startWeekend();
       inform("先和大人練一張注音字卡，再回首頁闖關。");
@@ -1969,7 +1993,7 @@ function openHolidayStage(previous = null) {
   const kind = run.stages[index];
   const plan = holidayQuestionPlan(run, index);
   const stage = { index, questionIndex: run.partial.length, count: plan.length };
-  const preferredTarget = run.keys?.[index]?.[plan[stage.questionIndex]];
+  const preferredTarget = holidayQuestionTarget(run, index, plan[stage.questionIndex]);
   if (holidaySubject === "math") {
     const demoKind = kind === "story" ? index === 2 ? "add" : "sub" : kind;
     if (["add", "sub", "shop"].includes(demoKind) && !holidayDemoSeen.has(demoKind)) {
@@ -2032,6 +2056,7 @@ function holidayStageHeader(title, stage, fallback) {
 }
 
 function startWeekend() {
+  if (progress.draft?.forHoliday) return startHoliday("zhuyin");
   if (!progress.draft) {
     progress.draft = { phase: "review", reviewQueue: makeReview(progress, today()), reviews: [], learnQueue: [], learned: [] };
     if (!progress.draft.reviewQueue.length) progress.draft.phase = "ready";
@@ -2087,7 +2112,7 @@ function gradeChallenge(outcome) {
 
 function beginLearning() {
   const draft = progress.draft;
-  const count = draft.count ?? recommendNewCount(progress, draft.reviews, today());
+  const count = draft.count ?? suggestedNewCount(draft);
   if (!count) return;
   draft.learnQueue = newCards(progress, count);
   if (!draft.learnQueue.length) return finish();
@@ -2109,11 +2134,19 @@ function learned() {
 }
 
 function finish() {
-  const { reviews, learned } = progress.draft;
+  const { reviews, learned, forHoliday } = progress.draft;
   summary = { date: today(), reviews, learned, games: [] };
   progress.sessions.push(summary);
   if (learned.length || !progress.lastSession) progress.lastSession = summary;
   progress.draft = null;
+  if (forHoliday) {
+    holidaySubject = holidayData.lastSubject = "zhuyin";
+    const focus = [...new Set([...learned, ...soundsLearnedThisWeek(progress, summary.date)])];
+    holidayData.runs.zhuyin = makeHoliday(progress, "zhuyin", focus);
+    saveHoliday(true);
+    openHolidayStage();
+    return;
+  }
   save();
   roundQuestion(0);
 }

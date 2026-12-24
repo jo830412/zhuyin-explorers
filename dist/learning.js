@@ -150,6 +150,7 @@ export function validateProgress(progress) {
       && symbolList(learnQueue, false) && Array.isArray(done) && done.length <= learnQueue.length
       && done.every((symbol, i) => symbol === learnQueue[i] && learned(symbol))
       && (draft.hintVisible === undefined || typeof draft.hintVisible === "boolean")
+      && (draft.forHoliday === undefined || typeof draft.forHoliday === "boolean")
       && (draft.count === undefined || (isCount(draft.count) && draft.count <= 4))
       && (phase === "review" ? reviews.length < reviewQueue.length : reviews.length === reviewQueue.length)
       && (phase !== "learn" || done.length < learnQueue.length);
@@ -289,6 +290,19 @@ function learnedDay(progress, symbol) {
   return progress.entries[symbol]?.learned
     ?? progress.sessions.find(session => session.learned?.includes(symbol))?.date
     ?? null;
+}
+
+/** 回傳這週一到今天學過的字卡，依教學順序排列。 */
+export function soundsLearnedThisWeek(progress, day) {
+  const date = new Date(day);
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+  date.setUTCDate(date.getUTCDate() - daysSinceMonday);
+  const monday = date.toISOString().slice(0, 10);
+  return learningOrder.filter(symbol => {
+    if (!Object.hasOwn(progress.entries, symbol)) return false;
+    const learned = learnedDay(progress, symbol);
+    return learned !== null && learned >= monday && learned <= day;
+  });
 }
 
 /**
