@@ -1,14 +1,16 @@
 import { practiceAvailability } from "./practice.js";
 import { cardBySymbol } from "./learning.js";
 import { mathLevels } from "./math.js";
+import { clockCount } from "./clock.js";
 
 export const holidayStorageKey = "zhuyin-holiday-scores-v1";
 export const holidayPass = 80;
 const route = {
   zhuyin: ["bubble", "picture", "trace", "hunt"],
-  math: ["count", "count", "story", "story", "shop"],
+  math: ["count", "count", "story", "story", "shop", "clock"],
+  clock: ["clock"],
 };
-const size = { bubble: 4, picture: 4, trace: 1, hunt: 1, count: 3, story: 3, shop: 3 };
+const size = { bubble: 4, picture: 4, trace: 1, hunt: 1, count: 3, story: 3, shop: 3, clock: clockCount };
 const stageSize = (kind, newCount) => kind === "bubble" ? Math.max(size.bubble, newCount + 1) : size[kind];
 const points = { first: 100, hint: 50, shown: 0, skipped: 0 };
 const isKey = key => typeof key === "string" && key.length <= 120;
@@ -22,8 +24,8 @@ const hasOutcome = outcome => typeof outcome === "string" && Object.hasOwn(point
 const average = answers => answers.reduce((sum, answer) => sum + points[answer], 0) / answers.length;
 export const emptyHoliday = () => ({ runs: {}, latest: {} });
 
-export function makeHoliday(progress, subject = "zhuyin", { newSounds = [], mathLevel, mathTopics } = {}) {
-  const stages = route[subject].filter(kind => subject === "math" || practiceAvailability(progress, kind).ready);
+export function makeHoliday(progress, subject = "zhuyin", { newSounds = [], mathLevel, mathTopics, includeClock = false } = {}) {
+  const stages = route[subject].filter(kind => subject === "clock" || (subject === "math" ? kind !== "clock" || includeClock : practiceAvailability(progress, kind).ready));
   const focus = stages.includes("bubble") ? newSounds : [];
   return { child: true, keys: stages.map(() => null), stages, counts: stages.map(kind => stageSize(kind, focus.length)),
     ...(focus.length ? { newSounds: [...focus] } : {}), ...(subject === "math" && isMathLevel(mathLevel) ? { mathLevel } : {}),
@@ -52,7 +54,7 @@ function restoreRun(saved, subject, finished = false) {
     && Array.isArray(focus) && focus.length > 0 && new Set(focus).size === focus.length
     && focus.every(symbol => typeof symbol === "string" && Object.hasOwn(cardBySymbol, symbol)));
   const valid = run.stages.length === expected.length && expected.every((kind, i) => kind === run.stages[i])
-    && (subject !== "math" || expected.length === route.math.length)
+    && (subject !== "math" || expected.length === route.math.length || (expected.length === route.math.length - 1 && !expected.includes("clock")))
     && (run.mathLevel === undefined || (subject === "math" && isMathLevel(run.mathLevel)))
     && validTopics && validPractice
     && Number.isSafeInteger(run.attempt) && run.attempt >= 1
@@ -128,7 +130,7 @@ export function holidayMathTopicLevels(topics, latest) {
 }
 
 export function updateHolidayMathTopics(previous, run) {
-  if (!run.mathTopics || run.attempt !== 1 || run.pending.length || run.results.slice(2).some(answers => answers.length !== 3)) return previous;
+  if (!run.mathTopics || run.attempt !== 1 || run.pending.length || run.results.slice(2, 5).some(answers => answers?.length !== 3)) return previous;
   return Object.fromEntries(mathTopicNames.map((topic, position) => [topic, adjustDifficulty(previous?.[topic], run.mathTopics[topic],
     firstAnswers(run.results[position + 2]), { strong: 3, weak: 1, max: 2 })]));
 }
@@ -198,7 +200,8 @@ export function holidayScore(run) {
   const scores = run.results.map((answers, i) => answers === null || holidayIsPractice(run, i) ? null : average(answers));
   const graded = run.stages.filter((_, i) => !holidayIsPractice(run, i)).length;
   const score = graded ? scores.reduce((sum, value) => sum + (value ?? 0), 0) / graded : null;
-  return { scores, display: score === null ? null : Math.round(score * 10) / 10, passed: !run.pending.length && (score === null || score >= holidayPass) };
+  return { scores, display: score === null ? null : Math.round(score * 10) / 10, passed: !run.pending.length && (score === null || score >= holidayPass)
+      && (!run.stages.includes("clock") || scores[run.stages.indexOf("clock")] >= holidayPass) };
 }
 
 export function retryHoliday(run) {
@@ -210,6 +213,8 @@ export function retryHoliday(run) {
 
 
 export function holidayResumeSubject(data, day) {
+  const clock = data.runs.clock;
+  if (data.lastSubject === "clock" && clock && !holidayScore(clock).passed) return "clock";
   const order = data.lastSubject === "math" ? ["math", "zhuyin"] : ["zhuyin", "math"];
   for (const subject of order) {
     const run = data.runs[subject];

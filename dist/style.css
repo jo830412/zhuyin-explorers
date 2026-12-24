@@ -495,3 +495,51 @@ p { line-height: 1.7; }
 .sound-home-card button { justify-content: center; padding-inline: .4rem; }
 .sound-home-card .sound-home-door { display: flex; gap: .38rem; align-items: center; min-height: 64px; font-size: clamp(1.35rem, 7vw, 2.6rem); }
 .sound-home-card .is-home { color: #265735; background: #d7ecdb; border-color: #6ca67a; opacity: 1; }
+
+/* Clock learning: distinct hands, visual worked examples, big touch targets. */
+.clock-tile { background: #e6f2f8; }
+.clock-panel { text-align: center; }
+.clock-legend { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; font-weight: 700; }
+.clock-legend span { display: flex; gap: .35rem; align-items: center; }
+.clock-legend i { width: 1.8rem; height: .45rem; border-radius: 8px; }
+.clock-legend-hour { background: #b34528; }
+.clock-legend-minute { background: #126d99; }
+.clock-demo-pair, .clock-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; align-items: stretch; }
+.clock-example { display: flex; flex-direction: column; align-items: center; background: #fbf7ee; border-radius: 18px; padding: .75rem .35rem; gap: .3rem; }
+.clock-small-note { font-size: .85rem; color: #5c554e; }
+.clock-dial { width: min(100%, 190px); height: auto; display: block; margin: auto; }
+.clock-dial text { font-size: 16px; font-weight: 750; fill: #26374b; }
+.clock-rim { stroke: #365d6d; stroke-width: 4; fill: #fffdf7; }
+.clock-hour { stroke: #b34528; stroke-linecap: round; stroke-width: 11; }
+.clock-minute { stroke: #126d99; stroke-linecap: round; stroke-width: 6; }
+.clock-center { fill: #26374b; }
+.clock-dial .clock-highlight { fill: #9d3a22; font-weight: 900; }
+.clock-digital { display: inline-block; font-size: clamp(1.5rem, 7vw, 2.5rem); font-variant-numeric: tabular-nums; white-space: nowrap; color: #1c425e; }
+.clock-question { margin: .5rem auto 0; max-width: 185px; }
+.clock-direction { margin: 0; font-size: 1.65rem; }
+.clock-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.clock-choice { position: relative; color: #26374b; min-height: 72px; border: 3px solid #a8bdc9; border-radius: 18px; background: #fffdf8; padding: .25rem; cursor: pointer; display: grid; place-items: center; }
+.clock-choice .clock-dial { max-width: 150px; }
+.clock-choice .clock-digital { font-size: clamp(1.25rem, 6vw, 2rem); }
+.clock-correct { border-color: #2f8b64; background: #e1f4e6; }
+.clock-missed { border-color: #cf795f; background: #fff0e9; opacity: .75; }
+.clock-mark { position: absolute; top: 0; right: 4px; font-size: 1.25rem; font-weight: 900; }
+.clock-correct .clock-mark { color: #226a45; }
+.clock-missed .clock-mark { color: #9d3a22; }
+.clock-choice:focus-visible { outline: 3px solid #126d99; outline-offset: 3px; }
+@media (max-height: 600px) and (orientation: landscape) {
+  .clock-question { max-width: 118px; }
+  .clock-choice .clock-dial { max-width: 118px; }
+  .clock-example .clock-dial { max-width: 115px; }
+}
+.clock-options { width: 100%; max-width: 540px; }
+.clock-choice { min-height: 84px; }
+.clock-question { width: 100%; max-width: 220px; }
+.clock-question .clock-dial { width: 100%; }
+.clock-steps { display: flex; justify-content: center; gap: 7px; margin: .2rem auto .7rem; }
+.clock-steps i { width: 13px; height: 13px; border: 2px solid #7c6fa5; border-radius: 50%; background: white; }
+.clock-steps i.done { background: #6c42ac; }
+.clock-steps i.current { background: #d1bdea; outline: 2px solid #6c42ac; outline-offset: 2px; }
+@media (max-height: 600px) and (orientation: landscape) {
+  .clock-question { max-width: 118px; }
+}

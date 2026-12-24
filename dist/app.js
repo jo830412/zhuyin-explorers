@@ -26,6 +26,7 @@ import {
   levelFacts, storyPool, pickRelatedFact, mathCoaching,
   recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn, countedKinds,
 } from "./math.js";
+import { clockText, clockKey, makeClockQuestion, startClock, answerClock, dialSvg } from "./clock.js";
 import { writeAll, readSaved } from "./storage.js";
 import { foxRecording } from "./fox-recordings.js";
 import {
@@ -65,8 +66,8 @@ try {
   }
 } catch {}
 const holidayRun = () => holidayData.runs[holidaySubject];
-const holidayTitle = { zhuyin: "注音", math: "數學" };
-const holidayKindTitle = kind => practiceModes[kind]?.title ?? { count: "數字練習", story: "草莓故事題", shop: "小商店" }[kind];
+const holidayTitle = { zhuyin: "注音", math: "數學", clock: "時間" };
+const holidayKindTitle = kind => practiceModes[kind]?.title ?? { count: "數字練習", story: "草莓故事題", shop: "小商店", clock: "認識時鐘" }[kind];
 // 一題練習的畫面狀態：{ kind, state, cueVisible, audioError, retry }
 let practice = null;
 let filter = "all";
@@ -91,6 +92,7 @@ let mathResult = null;
 let memoryPlay = null;
 let memoryTimer;
 let shopPlay = null;
+let clockPlay = null;
 
 function hideNotice() {
   clearTimeout(noticeTimer);
@@ -521,7 +523,7 @@ function homeView() {
   return `<div class="home">
     <section class="hero" aria-labelledby="home-title">
       <div class="hero-content">
-        <p class="hero-meta">假日闖關 · 兩科合計約 20～25 分鐘</p>
+        <p class="hero-meta">假日闖關 · 兩科合計約 20～30 分鐘</p>
         <h1 id="home-title" tabindex="-1"><span>週末來玩</span><span>注音吧！</span></h1>
         <p class="hero-description">每週先認識新注音，再和學過的音一起闖關。玩完注音，還可以挑戰數學。</p>
         ${holidayHomeActions()}
@@ -539,7 +541,7 @@ function homeView() {
       </button>
       <button class="home-tile coral" type="button" data-action="math">
         <span class="tile-icon math-icon" aria-hidden="true">1+2</span>
-        <span class="tile-copy"><strong>數學小遊戲</strong><span>數點點、草莓故事、小商店，練習 10 以內的加減。</span></span>
+        <span class="tile-copy"><strong>數學小遊戲</strong><span>數點點、草莓故事、小商店、認識時鐘。</span></span>
       </button>
       <button class="home-tile mint" type="button" data-action="progress">
         <span class="tile-icon" aria-hidden="true">${icon("book")}</span>
@@ -1255,13 +1257,16 @@ function mathHomeView() {
   }).join("");
   const played = mathRoundsOn(math, today());
   return `<section class="activity">
-    ${activityHeader("數學小遊戲", "10 以內的加減")}
+    ${activityHeader("數學小遊戲", "10 以內的加減・認識時鐘")}
     <div class="panel math-start">
       <p class="question-text">第 ${math.level + 1} 關：${mathLevels[math.level].title}</p>
       <p class="panel-copy">一回合 ${mathRoundSize} 題，大約 3 分鐘。${played ? `今天已經玩了 ${played} 回合。` : ""}</p>
       <div class="actions">${button("holiday", icon("play") + holidayEntryLabel("math"), "primary button-large", "math")}${button("math-start", "自由玩數學")}</div>
     </div>
     <div class="extra-tiles">
+      <button class="mode-tile clock-tile" type="button" data-action="holiday" data-value="clock">
+        <strong>🕒 ${holidayEntryLabel("clock")}</strong><span>看時鐘、認整點和半點。</span>
+      </button>
       <button class="mode-tile story-tile" type="button" data-action="math-story">
         <strong>草莓故事題</strong><span>動手放進、吃掉草莓，數數盤子裡有幾顆。</span>
       </button>
@@ -1271,6 +1276,56 @@ function mathHomeView() {
     </div>
     <div class="mode-list">${tiles}</div>
     <p class="panel-copy">一回合裡這一關的題目全部一次答對，就會打開下一關；最近 6 題有 5 題一次答對也可以。已經打開的關卡都可以點進去玩。</p>
+  </section>`;
+}
+
+
+function clockDemoView() {
+  return `<section class="activity">
+    ${activityHeader("🕒 認識時鐘", "先看一看，不計分", "⏸️ 先休息")}
+    <div class="panel exercise-panel clock-panel">
+      <div class="clock-legend"><span><i class="clock-legend-hour"></i> 短針／小時</span><span><i class="clock-legend-minute"></i> 長針／分鐘</span></div>
+      <div class="clock-demo-pair">
+        ${[{hour: 3, minute: 0}, {hour: 3, minute: 30}].map(time => `<div class="clock-example">
+          ${dialSvg(time, true)}<strong class="clock-digital">${clockText(time)}</strong>
+          <span>${time.minute === 0 ? "三點整" : "三點半"}</span>
+          <span class="clock-small-note">${time.minute === 0 ? "長針指 12" : "長針指 6，短針在 3 和 4 中間"}</span>
+        </div>`).join("")}
+      </div>
+      <div class="actions">${button("clock-begin", icon("play") + "開始玩", "primary button-large")}</div>
+    </div>
+  </section>`;
+}
+
+function clockView() {
+  const { state, holiday: stage } = clockPlay;
+  const { question, misses, outcome } = state;
+  const { time, options } = question;
+  const toDial = time.mode === "digital";
+  const done = Boolean(outcome);
+  const renderTime = (value, dial, hint = false) => dial ? dialSvg(value, hint) : `<strong class="clock-digital">${clockText(value)}</strong>`;
+  const optionsHtml = options.map(option => {
+    const key = clockKey(option);
+    const correct = done && key === question.answer;
+    const wrong = misses.includes(key);
+    return `<button type="button" class="clock-choice${correct ? " clock-correct" : ""}${wrong ? " clock-missed" : ""}" data-action="clock-answer" data-value="${key}" aria-label="${clockText(option)}" ${done || wrong ? "disabled" : ""}>
+      ${renderTime(option, toDial, done && correct)}
+      ${correct ? '<span class="clock-mark" aria-hidden="true">✓</span>' : wrong ? '<span class="clock-mark" aria-hidden="true">×</span>' : ""}
+    </button>`;
+  }).join("");
+  const guide = time.minute === 0 ? "長針在 12，短針指著 " + time.hour + "。" : "長針在 6，短針在 " + time.hour + " 和 " + (time.hour % 12 + 1) + " 中間。";
+  return `<section class="activity">
+    ${holidayStageHeader("🕒 看時鐘", stage, "")}
+    <div class="panel exercise-panel clock-panel">
+      <div class="clock-steps" aria-hidden="true">${Array.from({length: stage.count}, (_, i) => `<i class="${i < stage.questionIndex || (done && i === stage.questionIndex) ? "done" : i === stage.questionIndex ? "current" : ""}"></i>`).join("")}</div>
+      <div class="clock-legend"><span><i class="clock-legend-hour"></i> 短針</span><span><i class="clock-legend-minute"></i> 長針</span></div>
+      <div class="clock-question">${renderTime(time, !toDial, misses.length > 0)}</div>
+      <p class="clock-direction" aria-hidden="true">👇</p>
+      <div class="clock-options" role="group" aria-label="找出一樣的時間">${optionsHtml}</div>
+      <p class="game-message" role="status">${done ? (outcome === "shown" ? "看看正確的時間：" : "找到了！") + clockText(time) : misses.length ? "再看一下短針和長針。" : "找出一樣的時間"}</p>
+      ${misses.length ? `<p class="panel-copy">${guide}</p>` : ""}
+      <div class="actions">${done ? holidayNextButton() : button("clock-demo-back", "👀 再看示範", "soft")}</div>
+    </div>
   </section>`;
 }
 
@@ -1601,6 +1656,7 @@ function render() {
     summary: summaryView, play: questionView, choose: chooseView, progress: progressView,
     "holiday-sound-check": holidaySoundCheckView, "holiday-demo": holidayDemoView,
     "sound-home": soundHomeView, "sound-home-done": soundHomeDoneView,
+    "clock-play": clockView, "clock-demo": clockDemoView,
     "challenge-intro": challengeIntroView, challenge: challengeView, "challenge-done": challengeDoneView,
     math: mathHomeView, "math-play": mathQuestionView, "math-done": mathDoneView,
     memory: memoryView, "shop-play": shopView, "holiday-done": holidayDoneView, "holiday-child-done": holidayChildDoneView,
@@ -1749,7 +1805,7 @@ function holidayEntryLabel(subject) {
 
 function holidayNextButton() {
   const run = holidayRun();
-  const stage = (screen === "play" ? practice : screen === "math-play" ? mathPlay : shopPlay)?.holiday;
+  const stage = (screen === "play" ? practice : screen === "math-play" ? mathPlay : screen === "clock-play" ? clockPlay : shopPlay)?.holiday;
   const index = currentHolidayIndex(run);
   const next = pendingMathPractice(run) ? "換一題試試" : index === null ? "完成這輪" : stage?.practice ? "回闖關" : index === stage?.index ? "下一題" : "下一關";
   return button("holiday-next", icon("play") + next, "primary button-large");
@@ -1788,7 +1844,7 @@ function holidayDoneView() {
       <p>${holidayPass} 分過關。${passed ? "這輪已完成。" : "只補練沒有自己答對的題型。"}</p>
       <ol class="history-list">${run.stages.map((kind, i) => `<li><strong>第 ${i + 1} 關 · ${holidayKindTitle(kind)}</strong>
         <span>${holidayIsPractice(run, i) ? "動手玩，不計分" : `${Math.round(scores[i] * 10) / 10} 分 · ${run.counts[i] === 1 ? outcomes[run.results[i][0]] : run.counts[i] + " 題"}${!passed && scores[i] < holidayPass ? " · 待重練" : ""}`}</span></li>`).join("")}</ol>
-      <p class="panel-copy">一次完成 100 分，提示後完成 50 分，看示範或跳過 0 分。先算每關平均，再平均計分關卡。</p>
+      <p class="panel-copy">一次完成 100 分，提示後完成 50 分，看示範或跳過 0 分。先算每關平均，再平均計分關卡。${run.stages.includes("clock") ? "時鐘這關也必須達到 80 分。" : ""}</p>
     </div>
   </section>`;
 }
@@ -1797,7 +1853,7 @@ function holidayChildResult() {
   const run = holidayRun();
   const { passed } = holidayScore(run);
   const nextMath = passed && holidaySubject === "zhuyin";
-  const title = passed ? nextMath ? "注音玩完囉，休息一下吧！" : "今天的數學完成囉！" : "再試幾題就好！";
+  const title = passed ? nextMath ? "注音玩完囉，休息一下吧！" : holidaySubject === "clock" ? "時間闖關完成囉！" : "今天的數學完成囉！" : "再試幾題就好！";
   const words = passed ? nextMath ? "擊個掌！我們玩完注音了。想休息就先喝口水。按三角形玩數學。" +
     (soundHomePairs(progress).length ? "想再玩三題注音，就按小屋。" : "")
     : "耶，小狐狸跟你都到終點啦！今天的數學完成了。"
@@ -1810,7 +1866,8 @@ function holidayChildDoneView() {
   const mathRetry = !passed && holidaySubject === "math";
   const run = holidayRun();
   const nextTopics = holidayMathTopicLevels(holidayData.mathTopics);
-  const easierMath = mathRetry && (holidayMathLevel() < run.mathLevel
+  const clockNeedsRetry = run.stages.includes("clock") && holidayScore(run).scores[run.stages.indexOf("clock")] < holidayPass;
+  const easierMath = mathRetry && !clockNeedsRetry && (holidayMathLevel() < run.mathLevel
     || Object.entries(nextTopics).some(([topic, level]) => level < run.mathTopics?.[topic]));
   const retry = easierMath ? button("holiday-math-new", icon("play") + "換簡單一點再玩", "primary button-large")
     : button("holiday-retry", icon("play") + "再試幾題", "primary button-large");
@@ -1822,7 +1879,7 @@ function holidayChildDoneView() {
         : passed ? button("home", "🏠 回首頁", "primary button-large")
         : retry}
         ${button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay")}</div>
-      ${mathRetry ? `<div class="actions">${easierMath ? button("holiday-retry", "再試幾題")
+      ${mathRetry && !clockNeedsRetry ? `<div class="actions">${easierMath ? button("holiday-retry", "再試幾題")
         : button("holiday-math-new", "再玩一輪")}</div>` : ""}
       ${nextMath && soundHomePairs(progress).length ? `<div class="actions">
         ${button("sound-home-start", "🏠 加玩：送聲音回家（3 題）", "soft")}</div>` : ""}
@@ -1973,13 +2030,13 @@ function holidayMathLevel() {
 
 function makeHolidayMath() {
   const mathTopics = holidayMathTopicLevels(holidayData.mathTopics, holidayData.latest.math?.run);
-  return makeHoliday(progress, "math", { mathLevel: holidayMathLevel(), mathTopics });
+  return makeHoliday(progress, "math", { mathLevel: holidayMathLevel(), mathTopics, includeClock: true });
 }
 
 function startHoliday(subject) {
   if (!Object.hasOwn(holidayTitle, subject)) return;
   holidaySubject = subject;
-  if (!holidaySoundChecked) {
+  if (subject !== "clock" && !holidaySoundChecked) {
     holidaySoundCheck = null;
     open("holiday-sound-check");
     return;
@@ -2027,7 +2084,7 @@ function settleHoliday(stage, outcome, key, withProgress = false) {
   const scoredRun = finishHolidayQuestion(previous, stage.index, stage.questionIndex, outcome, key);
   if (scoredRun === previous) return;
   let run = scoredRun;
-  if (holidaySubject === "math" && (outcome === "hint" || outcome === "shown")
+  if (holidaySubject === "math" && previous.stages[stage.index] !== "clock" && (outcome === "hint" || outcome === "shown")
     && !Object.hasOwn(run.mathPractice ?? {}, stage.index)) {
     const related = makeRelatedHolidayMath(run, stage.index, previous.seen);
     if (related) run = queueMathPractice(run, stage.index, related);
@@ -2111,6 +2168,15 @@ function openHolidayStage(previous = null) {
   const plan = holidayQuestionPlan(run, index);
   const stage = { index, questionIndex: run.partial.length, count: plan.length };
   const preferredTarget = holidayQuestionTarget(run, index, plan[stage.questionIndex]);
+  if (kind === "clock") {
+    clockPlay = { state: startClock(makeClockQuestion(plan[stage.questionIndex], {
+      target: preferredTarget, seen: run.seen,
+    })), holiday: stage };
+    // The demonstration is visual and ungraded; it precedes the first clock question on each attempt.
+    if (stage.questionIndex === 0 && !previous?.key) open("clock-demo");
+    else open("clock-play");
+    return;
+  }
   if (holidaySubject === "math") {
     const demoKind = kind === "story" ? index === 2 ? "add" : "sub" : kind;
     if (["add", "sub", "shop"].includes(demoKind) && !holidayDemoSeen.has(demoKind)) {
@@ -2154,6 +2220,7 @@ function holidayNext() {
   if (screen === "play" && practice?.holiday && practice.state.outcome) return openHolidayStage(practice.state.question);
   if (screen === "math-play" && mathPlay?.holiday && mathPlay.state.outcome) return openHolidayStage(mathPlay.state.fact);
   if (screen === "shop-play" && shopPlay?.holiday && shopPlay.state.outcome) return openHolidayStage(shopPlay.state.item);
+  if (screen === "clock-play" && clockPlay?.state.outcome) return openHolidayStage(clockPlay.state.question);
 }
 
 function skipHolidayMath() {
@@ -2568,6 +2635,31 @@ const actions = {
   weekend: startWeekend,
   holiday: startHoliday,
   "holiday-next": holidayNext,
+  "clock-begin": () => {
+    if (screen !== "clock-demo" || !clockPlay) return;
+    open("clock-play");
+  },
+  "clock-answer": pick => {
+    if (screen !== "clock-play" || !clockPlay) return;
+    const before = clockPlay.state;
+    const after = answerClock(before, pick);
+    if (after === before) return;
+    clockPlay.state = after;
+    if (after.outcome) {
+      settleHoliday(clockPlay.holiday, after.outcome, after.question.key);
+      if (after.outcome !== "shown") speakFox("做得好！答對了！換你大聲念一次。");
+      render();
+      revealButton("holiday-next");
+    } else {
+      speakFox("別急，小狐狸陪你再試一次。");
+      render();
+    }
+  },
+  "clock-demo-back": () => {
+    if (screen !== "clock-play" || !clockPlay || clockPlay.state.outcome) return;
+    clockPlay.state = { ...clockPlay.state, helped: true };
+    open("clock-demo");
+  },
   "sound-home-start": startSoundHome,
   "sound-home-hear": () => hearSoundHomeQuestion(),
   "sound-home-roof": listenToRoof,

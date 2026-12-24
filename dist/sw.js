@@ -1,9 +1,9 @@
 
-const cacheName = "zhuyin-garden-v24";
+const cacheName = "zhuyin-garden-v25";
 const appRoot = new URL("./", self.location.href);
 const index = new URL("index.html", appRoot).href;
 const assets = [
-  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js", "challenge.js", "speech.js", "math.js", "storage.js", "fun.js", "holiday.js",
+  "index.html", "style.css", "app.js", "learning.js", "practice.js", "practice-content.js", "challenge.js", "speech.js", "math.js", "storage.js", "fun.js", "holiday.js", "clock.js",
   "fox-recordings.js",
   ...Array.from({ length: 22 }, (_, i) => "assets/fox-voice/pack-" + String(i).padStart(2, "0") + ".js"),
   "app.webmanifest", "assets/fox.webp",
