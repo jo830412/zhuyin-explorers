@@ -1,5 +1,6 @@
 import { practiceAvailability } from "./practice.js";
 import { cardBySymbol } from "./learning.js";
+import { mathLevels } from "./math.js";
 
 export const holidayStorageKey = "zhuyin-holiday-scores-v1";
 export const holidayPass = 80;
@@ -11,16 +12,18 @@ const size = { bubble: 4, picture: 4, trace: 1, hunt: 1, count: 3, story: 3, sho
 const stageSize = (kind, newCount) => kind === "bubble" ? Math.max(size.bubble, newCount + 1) : size[kind];
 const points = { first: 100, hint: 50, shown: 0, skipped: 0 };
 const isKey = key => typeof key === "string" && key.length <= 120;
+const isMathLevel = level => Number.isInteger(level) && level >= 0 && level < mathLevels.length;
 export const holidayIsPractice = (run, index) => run.child === true && ["trace", "hunt"].includes(run.stages[index]);
 const hasOutcome = outcome => typeof outcome === "string" && Object.hasOwn(points, outcome);
 const average = answers => answers.reduce((sum, answer) => sum + points[answer], 0) / answers.length;
 export const emptyHoliday = () => ({ runs: {}, latest: {} });
 
-export function makeHoliday(progress, subject = "zhuyin", newSounds = []) {
+export function makeHoliday(progress, subject = "zhuyin", { newSounds = [], mathLevel } = {}) {
   const stages = route[subject].filter(kind => subject === "math" || practiceAvailability(progress, kind).ready);
   const focus = stages.includes("bubble") ? newSounds : [];
   return { child: true, keys: stages.map(() => null), stages, counts: stages.map(kind => stageSize(kind, focus.length)),
-    ...(focus.length ? { newSounds: [...focus] } : {}), results: stages.map(() => null),
+    ...(focus.length ? { newSounds: [...focus] } : {}), ...(subject === "math" && isMathLevel(mathLevel) ? { mathLevel } : {}),
+    results: stages.map(() => null),
     pending: stages.map((_, i) => i), partial: [], seen: [], attempt: 1 };
 }
 
@@ -37,6 +40,7 @@ function restoreRun(saved, subject, finished = false) {
     && focus.every(symbol => typeof symbol === "string" && Object.hasOwn(cardBySymbol, symbol)));
   const valid = run.stages.length === expected.length && expected.every((kind, i) => kind === run.stages[i])
     && (subject !== "math" || expected.length === route.math.length)
+    && (run.mathLevel === undefined || (subject === "math" && isMathLevel(run.mathLevel)))
     && Number.isSafeInteger(run.attempt) && run.attempt >= 1
     && validFocus
     && Array.isArray(run.counts) && run.counts.length === expected.length
@@ -62,6 +66,11 @@ export function readHoliday(storage) {
   try {
     const saved = JSON.parse(storage.getItem(holidayStorageKey));
     if (Object.hasOwn(route, saved?.lastSubject)) data.lastSubject = saved.lastSubject;
+    const difficulty = saved?.mathDifficulty;
+    if (isMathLevel(difficulty?.level) && Array.isArray(difficulty.recent) && difficulty.recent.length <= 2
+      && difficulty.recent.every(first => Number.isInteger(first) && first >= 0 && first <= 5)) {
+      data.mathDifficulty = difficulty;
+    }
     for (const subject of Object.keys(route)) {
       const run = restoreRun(saved?.runs?.[subject], subject);
       if (run) data.runs[subject] = run;
@@ -73,6 +82,22 @@ export function readHoliday(storage) {
     // 額外的本機成績表損壞時，不阻礙原本的注音和數學練習。
   }
   return data;
+}
+
+/** 只以一輪首次完成時的 5 題同級數字練習決定下輪難度。 */
+export function updateHolidayMathDifficulty(difficulty, run) {
+  const level = run.mathLevel;
+  if (!isMathLevel(level) || run.attempt !== 1 || run.pending.length || (difficulty && difficulty.level !== level)) return difficulty;
+
+  const answers = [...run.results[0], ...run.results[1].slice(0, -1)];
+  if (answers.length !== 5) return difficulty;
+  const first = answers.filter(answer => answer === "first").length;
+  const recent = [...(difficulty?.recent ?? []), first].slice(-2);
+  if (recent.length === 2) {
+    if (level + 1 < mathLevels.length && recent.every(count => count >= 4)) return { level: level + 1, recent: [] };
+    if (level > 0 && recent.every(count => count <= 2)) return { level: level - 1, recent: [] };
+  }
+  return { level, recent };
 }
 
 export function currentHolidayIndex(run) {

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { makeQuestion } from "../dist/practice.js";
 import { createProgress, markLearned, soundsLearnedThisWeek } from "../dist/learning.js";
 import { createMathProgress, pickStoryFact } from "../dist/math.js";
-import { makeHoliday, currentHolidayIndex, holidayResumeSubject, holidayQuestionPlan, holidayQuestionTarget, finishHolidayQuestion, holidayScore, retryHoliday, readHoliday } from "../dist/holiday.js";
+import { makeHoliday, currentHolidayIndex, holidayResumeSubject, holidayQuestionPlan, holidayQuestionTarget, finishHolidayQuestion, holidayScore, retryHoliday, readHoliday, updateHolidayMathDifficulty } from "../dist/holiday.js";
 
 const restore = saved => readHoliday({ getItem: () => JSON.stringify(saved) });
 const mathRun = () => makeHoliday(createProgress(), "math");
@@ -11,6 +11,39 @@ const finish = (run, answers) => answers.reduce((result, answer) =>
   finishHolidayQuestion(result, currentHolidayIndex(result), result.partial.length, answer, String(result.partial.length)), run);
 const finishWholeStages = (run, answers) => answers.reduce((result, answer) =>
   finish(result, Array(result.counts[currentHolidayIndex(result)]).fill(answer)), run);
+
+function finishMathWithCoreResults(level, answers) {
+  const run = makeHoliday(createProgress(), "math", { mathLevel: level });
+  const firstStage = finish(run, answers.slice(0, 3));
+  const secondStage = finish(firstStage, [...answers.slice(3), "skipped"]);
+  return finishWholeStages(secondStage, ["first", "first", "first"]);
+}
+
+test("holiday math moves up after two strong first attempts at the same level", () => {
+  const strong = finishMathWithCoreResults(2, ["first", "first", "first", "first", "hint"]);
+  const developing = finishMathWithCoreResults(2, ["first", "first", "first", "hint", "shown"]);
+  const once = updateHolidayMathDifficulty(undefined, strong);
+  assert.deepEqual(once, { level: 2, recent: [4] }, "the review question does not affect mastery");
+  const mixed = updateHolidayMathDifficulty(once, developing);
+  assert.deepEqual(updateHolidayMathDifficulty(mixed, strong), { level: 2, recent: [3, 4] });
+  const next = updateHolidayMathDifficulty(once, strong);
+  assert.deepEqual(next, { level: 3, recent: [] });
+  assert.deepEqual(restore({ mathDifficulty: next, runs: { math: strong } }).mathDifficulty, next);
+  assert.equal(restore({ runs: { math: strong } }).runs.math.mathLevel, 2);
+});
+
+test("holiday math lowers the next round after two tough first attempts and ignores retry results", () => {
+  const hard = finishMathWithCoreResults(3, ["first", "hint", "shown", "first", "skipped"]);
+  const once = updateHolidayMathDifficulty(undefined, hard);
+  const retried = finishWholeStages(retryHoliday(hard), ["first", "first"]);
+  assert.equal(updateHolidayMathDifficulty(once, retried), once);
+  assert.deepEqual(updateHolidayMathDifficulty(once, hard), { level: 2, recent: [] });
+  assert.equal(updateHolidayMathDifficulty(once, mathRun()), once);
+  assert.equal(updateHolidayMathDifficulty(once, finishWholeStages(mathRun(), ["first", "first", "first", "first", "first"])), once);
+  assert.equal(updateHolidayMathDifficulty({ level: 0, recent: [2] }, finishMathWithCoreResults(0, Array(5).fill("hint"))).level, 0);
+  assert.equal(updateHolidayMathDifficulty({ level: 6, recent: [4] }, finishMathWithCoreResults(6, Array(5).fill("first"))).level, 6);
+  assert.equal(restore({ mathDifficulty: { level: 7, recent: [] } }).mathDifficulty, undefined);
+});
 
 test("this week's cards use Monday through today, including older session-only records", () => {
   const progress = createProgress();
@@ -28,7 +61,7 @@ test("holiday listening includes the new cards and keeps a question for an older
   const progress = createProgress();
   const newSounds = ["ㄋ", "ㄌ", "ㄍ", "ㄎ"];
   for (const symbol of newSounds) markLearned(progress, symbol, "2026-12-24");
-  let run = makeHoliday(progress, "zhuyin", newSounds);
+  let run = makeHoliday(progress, "zhuyin", { newSounds });
   assert.equal(run.counts[0], 5);
 
   const issued = [];

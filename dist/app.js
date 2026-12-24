@@ -29,6 +29,7 @@ import { foxRecording } from "./fox-recordings.js";
 import {
   holidayStorageKey, holidayPass, makeHoliday, readHoliday, currentHolidayIndex, finishHolidayQuestion,
   holidayIsPractice, holidayQuestionPlan, holidayQuestionTarget, holidayScore, retryHoliday, holidayResumeSubject,
+  updateHolidayMathDifficulty,
 } from "./holiday.js";
 
 const app = document.querySelector("#app");
@@ -1732,9 +1733,10 @@ function holidayNextButton() {
   return button("holiday-next", icon("play") + next, "primary button-large");
 }
 
-function saveHoliday(withProgress = false) {
+function saveHoliday({ withProgress = false, withMath = false } = {}) {
   const writes = [[holidayStorageKey, JSON.stringify(holidayData)]];
   if (withProgress) writes.unshift([storageKey, JSON.stringify(progress)]);
+  if (withMath) writes.unshift([mathStorageKey, JSON.stringify(math)]);
   if (!writeAll(localStorage, writes).ok) inform("這次的成績與闖關進度暫時只留在畫面上。", true);
 }
 
@@ -1742,6 +1744,7 @@ function holidayHistoryPanel() {
   return `<section class="panel" aria-labelledby="holiday-scores-title">
     <h2 id="holiday-scores-title">假日闖關成績表</h2>
     <p class="panel-copy">各科最近一次成績留在這台裝置。</p>
+    <p>下輪數字練習：第 ${holidayMathLevel() + 1} 級「${mathLevels[holidayMathLevel()].title}」。</p>
     <ul class="history-list">${Object.keys(holidayTitle).map(subject => {
       const latest = holidayData.latest[subject];
       if (!latest) return `<li><strong>${holidayTitle[subject]}</strong> · 還沒有成績</li>`;
@@ -1782,14 +1785,20 @@ function holidayChildResult() {
 
 function holidayChildDoneView() {
   const { passed, nextMath, title } = holidayChildResult();
+  const mathRetry = !passed && holidaySubject === "math";
+  const easierMath = mathRetry && holidayMathLevel() < holidayRun().mathLevel;
+  const retry = easierMath ? button("holiday-math-new", icon("play") + "換簡單一點再玩", "primary button-large")
+    : button("holiday-retry", icon("play") + "再試幾題", "primary button-large");
   return `<section class="activity">
     ${activityHeader(title, "", "🏠 回首頁")}
     <div class="panel exercise-panel compact holiday-child-result">
       <p class="holiday-big-icon" aria-hidden="true">${passed ? nextMath ? "🥤" : "🎉" : "💪"}</p>
       <div class="actions">${nextMath ? button("holiday", icon("play") + holidayEntryLabel("math"), "primary button-large", "math")
         : passed ? button("home", "🏠 回首頁", "primary button-large")
-        : button("holiday-retry", icon("play") + "再試幾題", "primary button-large")}
+        : retry}
         ${button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay")}</div>
+      ${mathRetry ? `<div class="actions">${easierMath ? button("holiday-retry", "再試幾題")
+        : button("holiday-math-new", "再玩一輪")}</div>` : ""}
       ${nextMath && soundHomePairs(progress).length ? `<div class="actions">
         ${button("sound-home-start", "🏠 加玩：送聲音回家（3 題）", "soft")}</div>` : ""}
     </div>
@@ -1933,6 +1942,14 @@ function holidayReplay(announce = false) {
   });
 }
 
+function holidayMathLevel() {
+  return holidayData.mathDifficulty?.level ?? math.level;
+}
+
+function makeHolidayMath() {
+  return makeHoliday(progress, "math", { mathLevel: holidayMathLevel() });
+}
+
 function startHoliday(subject) {
   if (!Object.hasOwn(holidayTitle, subject)) return;
   holidaySubject = subject;
@@ -1961,7 +1978,7 @@ function startHoliday(subject) {
         return;
       }
     }
-    run = makeHoliday(progress, subject, weekly);
+    run = subject === "math" ? makeHolidayMath() : makeHoliday(progress, subject, { newSounds: weekly });
     if (!run.stages.length) {
       startWeekend();
       inform("先和大人練一張注音字卡，再回首頁闖關。");
@@ -1978,8 +1995,14 @@ function settleHoliday(stage, outcome, key, withProgress = false) {
   const run = finishHolidayQuestion(previous, stage.index, stage.questionIndex, outcome, key);
   if (run === previous) return;
   holidayData.runs[holidaySubject] = run;
-  if (!run.pending.length) holidayData.latest[holidaySubject] = { date: today(), run };
-  saveHoliday(withProgress);
+  if (!run.pending.length) {
+    holidayData.latest[holidaySubject] = { date: today(), run };
+    if (holidaySubject === "math") {
+      const difficulty = updateHolidayMathDifficulty(holidayData.mathDifficulty, run);
+      if (difficulty) holidayData.mathDifficulty = difficulty;
+    }
+  }
+  saveHoliday({ withProgress });
 }
 
 function openHolidayStage(previous = null) {
@@ -2011,8 +2034,10 @@ function openHolidayStage(previous = null) {
     } else {
       const story = kind === "story";
       const exclude = [...run.seen, previous?.key];
+      const level = run.mathLevel ?? math.level;
+      const review = index === 1 && plan[stage.questionIndex] === 2;
       const fact = story ? pickStoryFact(math, index === 2 ? "add" : "sub", { exclude })
-        : pickFact(math, index === 1 && stage.questionIndex === 2 ? Math.max(0, math.level - 1) : math.level, { exclude });
+        : pickFact(math, review ? Math.max(0, level - 1) : level, { exclude });
       mathPlay = { facts: [fact], index: 0, state: startMathQuestion(fact), results: [], story, holiday: stage };
       open("math-play");
       holidayReplay(true);
@@ -2142,8 +2167,8 @@ function finish() {
   if (forHoliday) {
     holidaySubject = holidayData.lastSubject = "zhuyin";
     const focus = [...new Set([...learned, ...soundsLearnedThisWeek(progress, summary.date)])];
-    holidayData.runs.zhuyin = makeHoliday(progress, "zhuyin", focus);
-    saveHoliday(true);
+    holidayData.runs.zhuyin = makeHoliday(progress, "zhuyin", { newSounds: focus });
+    saveHoliday({ withProgress: true });
     openHolidayStage();
     return;
   }
@@ -2481,6 +2506,12 @@ const actions = {
     saveHoliday();
     openHolidayStage();
   },
+  "holiday-math-new": () => {
+    if (screen !== "holiday-child-done" || holidaySubject !== "math" || holidayRun()?.pending.length !== 0) return;
+    holidayData.runs.math = makeHolidayMath();
+    saveHoliday();
+    openHolidayStage();
+  },
   "holiday-report": subject => {
     if (!Object.hasOwn(holidayTitle, subject) || !holidayData.latest[subject]) return;
     holidaySubject = subject;
@@ -2590,7 +2621,8 @@ const actions = {
   "math-set-level": value => {
     math.level = Number(value);
     math.unlocked = Math.max(math.unlocked, math.level);
-    saveMath();
+    holidayData.mathDifficulty = { level: math.level, recent: [] };
+    saveHoliday({ withMath: true });
     render();
     focusButton("math-set-level", value);
   },
