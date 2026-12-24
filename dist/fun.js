@@ -138,15 +138,21 @@ export function makeShopRound(random = Math.random) {
   return items;
 }
 
-export function startShop(item) {
-  return { item, tray: [], misses: 0, helped: false, outcome: null, feedback: null };
+export function holidayShopItems(level, first = false) {
+  if (level === 0) return shopItems.filter(item => item.price <= 5);
+  if (level === 1) return shopItems.filter(item => item.price <= 7 && item.price >= (first ? 6 : 4));
+  return shopItems.filter(item => item.price >= (first || level === 2 ? 6 : 2));
+}
+
+export function startShop(item, coins = shopCoins) {
+  return { item, coins, tray: [], misses: 0, helped: false, outcome: null, feedback: null };
 }
 
 export const trayTotal = state => state.tray.reduce((sum, coin) => sum + coin, 0);
 
 /** 放一枚硬幣到盤子上；盤子最多放到 10 元。 */
 export function addCoin(state, value) {
-  if (state.outcome !== null || !shopCoins.includes(value) || trayTotal(state) + value > shopLimit) return state;
+  if (state.outcome !== null || !state.coins.includes(value) || trayTotal(state) + value > shopLimit) return state;
   return { ...state, tray: [...state.tray, value], feedback: null };
 }
 
@@ -161,8 +167,23 @@ export function useShopHint(state) {
 }
 
 /** 用最少的硬幣湊出價錢：先放 5 元，再放 1 元。 */
-export function exactCoins(price) {
-  return [...Array(Math.floor(price / 5)).fill(5), ...Array(price % 5).fill(1)];
+export function exactCoins(price, coins = shopCoins) {
+  const fives = coins.includes(5) ? Math.floor(price / 5) : 0;
+  return [...Array(fives).fill(5), ...Array(price - fives * 5).fill(1)];
+}
+
+export function shopCoaching(state) {
+  const total = trayTotal(state);
+  const difference = state.item.price - total;
+  if (difference === 0) return { pay: true, text: `盤子裡有 ${total} 元，剛好夠，按「付錢」。` };
+  if (difference > 0) {
+    const coin = difference >= 5 && state.coins.includes(5) ? 5 : 1;
+    return { coin, text: `盤子裡有 ${total} 元，還差 ${difference} 元。先放一枚 ${coin} 元。` };
+  }
+  const excess = -difference;
+  const smaller = state.tray.findLastIndex(coin => coin <= excess);
+  const index = smaller < 0 ? state.tray.length - 1 : smaller;
+  return { index, text: `多了 ${excess} 元。先點盤子裡的 ${state.tray[index]} 元，把它拿回來。` };
 }
 
 /**
@@ -177,7 +198,7 @@ export function payShop(state) {
   }
   const misses = state.misses + 1;
   const feedback = total > state.item.price ? "much" : "little";
-  if (misses >= 2) return { ...state, misses, feedback, outcome: "shown", tray: exactCoins(state.item.price) };
+  if (misses >= 2) return { ...state, misses, feedback, outcome: "shown", tray: exactCoins(state.item.price, state.coins) };
   return { ...state, misses, feedback };
 }
 

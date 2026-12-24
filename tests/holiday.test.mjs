@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { makeQuestion } from "../dist/practice.js";
 import { createProgress, markLearned, soundsLearnedThisWeek } from "../dist/learning.js";
 import { createMathProgress, pickStoryFact } from "../dist/math.js";
-import { makeHoliday, currentHolidayIndex, holidayResumeSubject, holidayQuestionPlan, holidayQuestionTarget, finishHolidayQuestion, holidayScore, retryHoliday, readHoliday, updateHolidayMathDifficulty } from "../dist/holiday.js";
+import { makeHoliday, currentHolidayIndex, holidayResumeSubject, holidayQuestionPlan, holidayQuestionTarget, finishHolidayQuestion, holidayScore, retryHoliday, readHoliday, updateHolidayMathDifficulty, holidayMathTopicLevels, updateHolidayMathTopics, queueMathPractice, pendingMathPractice, finishMathPractice, mathQuestionExclusions } from "../dist/holiday.js";
 
 const restore = saved => readHoliday({ getItem: () => JSON.stringify(saved) });
 const mathRun = () => makeHoliday(createProgress(), "math");
@@ -11,6 +11,41 @@ const finish = (run, answers) => answers.reduce((result, answer) =>
   finishHolidayQuestion(result, currentHolidayIndex(result), result.partial.length, answer, String(result.partial.length)), run);
 const finishWholeStages = (run, answers) => answers.reduce((result, answer) =>
   finish(result, Array(result.counts[currentHolidayIndex(result)]).fill(answer)), run);
+
+test("strawberry addition, subtraction and shop each adapt to their own first-attempt results", () => {
+  const topics = { add: 0, sub: 2, shop: 1 };
+  const run = makeHoliday(createProgress(), "math", { mathLevel: 1, mathTopics: topics });
+  const completed = finishWholeStages(run, ["first", "first", "first", "hint", "first"]);
+  const once = updateHolidayMathTopics(undefined, completed);
+  assert.deepEqual(once, { add: { level: 0, recent: [3] }, sub: { level: 2, recent: [0] }, shop: { level: 1, recent: [3] } });
+  const twice = updateHolidayMathTopics(once, completed);
+  assert.deepEqual(twice, { add: { level: 1, recent: [] }, sub: { level: 1, recent: [] }, shop: { level: 2, recent: [] } });
+  assert.deepEqual(restore({ mathTopics: twice, runs: { math: completed } }).mathTopics, twice);
+  assert.equal(updateHolidayMathTopics(twice, { ...completed, attempt: 2 }), twice);
+});
+
+test("older math runs seed topic levels from the last uninterrupted first attempt", () => {
+  const latest = finishWholeStages(mathRun(), ["first", "first", "first", "hint", "first"]);
+  assert.deepEqual(holidayMathTopicLevels(undefined, latest), { add: 2, sub: 0, shop: 2 });
+  assert.deepEqual(holidayMathTopicLevels(undefined, { ...latest, attempt: 2 }), { add: 0, sub: 0, shop: 0 });
+  assert.equal(restore({ mathTopics: { add: { level: 0, recent: [] } } }).mathTopics, undefined);
+});
+
+test("one related practice per stage survives reload without changing the scored questions", () => {
+  const run = finish(mathRun(), ["hint"]);
+  const queued = queueMathPractice(run, 0, { key: "count:3", level: 0 });
+  const saved = restore({ runs: { math: queued } }).runs.math;
+  assert.deepEqual(pendingMathPractice(saved), { index: 0, key: "count:3", level: 0 });
+  const resumed = finishMathPractice(saved, 0);
+  assert.equal(pendingMathPractice(resumed), undefined);
+  const resumedAfterReload = restore({ runs: { math: resumed } }).runs.math;
+  assert.deepEqual(mathQuestionExclusions(resumedAfterReload, 0), ["0", "count:3"]);
+  assert.equal(queueMathPractice(resumed, 0, { key: "count:7", level: 0 }), resumed);
+  assert.deepEqual(holidayScore(resumed), holidayScore(run));
+  assert.equal(currentHolidayIndex(resumed), currentHolidayIndex(run));
+  const final = queueMathPractice(finishWholeStages(mathRun(), Array(5).fill("first")), 4, { key: "蘋果" });
+  assert.equal(holidayResumeSubject({ runs: { math: final }, latest: {} }, "2026-12-27"), "math");
+});
 
 function finishMathWithCoreResults(level, answers) {
   const run = makeHoliday(createProgress(), "math", { mathLevel: level });

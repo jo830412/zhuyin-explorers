@@ -11,7 +11,7 @@ import {
 } from "./practice.js";
 import {
   startMemory as newMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore, startTraceInput, traceInput,
-  shopCoins, shopItems, makeShopRound, startShop, trayTotal, addCoin, removeCoin, useShopHint, payShop, shopSpeech,
+  shopCoins, holidayShopItems, makeShopRound, startShop, trayTotal, addCoin, removeCoin, useShopHint, payShop, shopSpeech, shopCoaching,
 } from "./fun.js";
 import { challengeDue, makeChallenge, challengeSummary, batchesSinceChallenge } from "./challenge.js";
 import {
@@ -21,7 +21,9 @@ import {
 import {
   mathStorageKey, mathLevels, mathRoundSize, createMathProgress, validateMath, equationText, mathQuestionSpeech,
   mathAnswerSpeech, frameCells, answerPad, makeMathRound, startMathQuestion, useMathHint, mathHintVisible, answerMath,
+  mathCountGuide, countMathCell,
   makeStoryRound, pickStoryFact, pickFact, storyReady, toggleStoryBerry, storyPad, storySlots,
+  levelFacts, storyPool, pickRelatedFact, mathCoaching,
   recordMath, levelMastery, finishMathRound, troubleFacts, factLabel, mathFromTransfer, mathRoundsOn, countedKinds,
 } from "./math.js";
 import { writeAll, readSaved } from "./storage.js";
@@ -30,6 +32,7 @@ import {
   holidayStorageKey, holidayPass, makeHoliday, readHoliday, currentHolidayIndex, finishHolidayQuestion,
   holidayIsPractice, holidayQuestionPlan, holidayQuestionTarget, holidayScore, retryHoliday, holidayResumeSubject,
   updateHolidayMathDifficulty,
+  holidayMathTopicLevels, updateHolidayMathTopics, queueMathPractice, pendingMathPractice, finishMathPractice, mathQuestionExclusions,
 } from "./holiday.js";
 
 const app = document.querySelector("#app");
@@ -1207,13 +1210,27 @@ function frameLabel(fact) {
 }
 
 // 十格框：上下兩排、一排 5 格。數一數時在要數的點上標 1、2、3……
-function tenFrame(fact, counting) {
+function tenFrame(fact, counting, coaching = false) {
   let n = 0;
   const cells = frameCells(fact).map(cell => {
     const counted = counting && countedKinds(fact).includes(cell);
-    return `<span class="frame-cell ${cell}${counted ? " counted" : ""}">${counted ? `<b>${++n}</b>` : ""}</span>`;
+    return `<span class="frame-cell ${cell}${counted ? " counted" : ""}${coaching && counted ? " coach-target" : ""}">${counted ? `<b>${++n}</b>` : ""}</span>`;
   }).join("");
   return `<div class="ten-frame" role="img" aria-label="${frameLabel(fact)}">${cells}</div>`;
+}
+
+function guidedTenFrame(fact, { targets, counted, next }) {
+  const cells = frameCells(fact).map((cell, index) => {
+    if (!targets.includes(index)) return `<span class="frame-cell ${cell}" aria-hidden="true"></span>`;
+    const number = counted.indexOf(index) + 1;
+    if (number) return `<span class="frame-cell ${cell} counted"><b>${number}</b></span>`;
+    const first = index === next;
+    return `<button type="button" class="frame-cell ${cell} count-guide-cell${first ? " count-guide-next" : ""}"
+      data-action="math-count-cell" data-value="${index}" aria-label="${first ? "從這格繼續數" : "數第 " + (index + 1) + " 格"}"></button>`;
+  }).join("");
+  const status = next === undefined ? `共 ${counted.length} 個` : counted.length ? `數到 ${counted.length}` : "從亮起的點開始數";
+  return `<div class="ten-frame" role="group" aria-label="點一下數一個">${cells}</div>
+    <p class="count-guide-status" role="status">${status}</p>`;
 }
 
 const mathPraises = ["答對了！", "好厲害！", "算對了！"];
@@ -1257,7 +1274,7 @@ function mathHomeView() {
   </section>`;
 }
 
-function storyPlate(state, counting) {
+function storyPlate(state, counting, coaching = false) {
   const { fact, moved, outcome } = state;
   const ready = storyReady(state);
   const adding = fact.type === "add";
@@ -1270,7 +1287,7 @@ function storyPlate(state, counting) {
     const counted = berry && counting;
     const label = fixed ? `原本的第 ${index + 1} 顆草莓` : adding ? (touched ? "放進去的草莓" : "空位") : `第 ${index + 1} 顆草莓`;
     const art = berry ? "🍓" : adding ? "＋" : "✓";
-    return `<button class="story-berry ${berry ? "" : "gone"} ${adding && touched ? "added" : ""}" type="button" data-action="story-berry" data-value="${index}"
+    return `<button class="story-berry ${berry ? "" : "gone"} ${adding && touched ? "added" : ""}${coaching && counted ? " coach-target" : ""}" type="button" data-action="story-berry" data-value="${index}"
         aria-pressed="${touched}" aria-label="${label}" ${outcome || fixed || (ready && !touched) ? "disabled" : ""}>
         <span class="berry-art" aria-hidden="true">${art}</span>${counted ? `<b aria-hidden="true">${++number}</b>` : ""}
       </button>`;
@@ -1293,6 +1310,8 @@ function mathQuestionView() {
   const { fact } = state;
   const done = state.outcome !== null;
   const hint = mathHintVisible(state);
+  const coaching = Boolean(stage && hint && !done);
+  const countGuide = stage ? mathCountGuide(state) : null;
   const ready = storyReady(state);
   // 要找的那個數用框框標出來；答完換成答案。
   const blank = "";
@@ -1305,7 +1324,7 @@ function mathQuestionView() {
     return `<button type="button" class="button math-key ${n === 0 && !fact.story ? "zero" : ""} ${correct ? "correct" : ""} ${missed ? "missed" : ""}"
       data-action="math-answer" data-value="${n}" aria-label="${n}" ${done || missed ? "disabled" : ""}>${n}${stage && fact.type === "count" ? `<span class="holiday-dots" aria-hidden="true">${"●".repeat(n)}</span>` : ""}</button>`;
   }).join("");
-  const caption = done ? mathCaption(state) : state.misses.length ? "我們一起數一數，再選一次。" : "";
+  const caption = done ? mathCaption(state) : !stage && state.misses.length ? "我們一起數一數，再選一次。" : "";
   const review = !fact.story && fact.level < math.level ? " · 複習" : "";
   const title = fact.story ? "草莓故事題" : mathLevels[fact.level].title;
   return `<section class="activity">
@@ -1314,7 +1333,9 @@ function mathQuestionView() {
       <div class="math-side math-question">
       <p class="question-text">${mathQuestionSpeech(fact)}</p>
       ${stage ? button("holiday-replay", icon("sound") + "再聽一次", "soft button-speak holiday-replay") + holidayAudioStatus() : speakButton(mathQuestionSpeech(fact), "再聽一次題目")}
-      ${fact.story ? storyPlate(state, hint || done) : !fact.bare || hint ? tenFrame(fact, hint || done) : ""}
+      ${coaching && !countGuide ? `<p class="math-coach" role="status">${mathCoaching(fact)}</p>` : ""}
+      ${countGuide ? guidedTenFrame(fact, countGuide) : fact.story ? storyPlate(state, hint || done, coaching)
+        : !fact.bare || hint ? tenFrame(fact, hint || done, coaching) : ""}
       ${equation && (!fact.story || done) ? `<p class="math-equation ${fact.bare ? "big" : ""}">${equation}</p>` : ""}
       </div>
       <div class="math-side math-answer">
@@ -1378,11 +1399,12 @@ function shopView() {
   const done = outcome !== null;
   const total = trayTotal(state);
   const counting = helped || misses > 0 || done;
+  const coach = stage && counting && !done ? shopCoaching(state) : null;
   const trayCoins = tray.map((coin, i) =>
-    `<button type="button" class="coin coin-${coin}" data-action="shop-remove" data-value="${i}" aria-label="拿回 ${coin} 元" ${done ? "disabled" : ""}>${coin}</button>`).join("");
-  const purse = shopCoins.map(coin =>
-    `<button type="button" class="coin coin-${coin} purse-coin" data-action="shop-coin" data-value="${coin}" aria-label="放 ${coin} 元" ${done || total + coin > 10 ? "disabled" : ""}>${coin}<small>元</small></button>`).join("");
-  const caption = shopCaption(state);
+    `<button type="button" class="coin coin-${coin}${coach?.index === i ? " coach-coin" : ""}" data-action="shop-remove" data-value="${i}" aria-label="拿回 ${coin} 元" ${done ? "disabled" : ""}>${coin}</button>`).join("");
+  const purse = state.coins.map(coin =>
+    `<button type="button" class="coin coin-${coin} purse-coin${coach?.coin === coin ? " coach-coin" : ""}" data-action="shop-coin" data-value="${coin}" aria-label="放 ${coin} 元" ${done || total + coin > 10 ? "disabled" : ""}>${coin}<small>元</small></button>`).join("");
+  const caption = coach ? "" : shopCaption(state);
   return `<section class="activity">
     ${holidayStageHeader("小商店", stage, activityHeader("小商店", `數學 · 第 ${index + 1} / ${items.length} 樣`, "回數學", "math") + stepBar(index + 1, items.length, "樣"))}
     <div class="panel exercise-panel shop-panel ${done && outcome !== "shown" ? "celebrate" : ""}">
@@ -1394,13 +1416,13 @@ function shopView() {
       </div>
       <div class="shop-counter">
       <div class="shop-tray ${trayCoins ? "" : "empty"}" role="group" aria-label="付錢的盤子">${trayCoins || "把錢放到這裡"}</div>
-      ${counting ? `<p class="shop-total" role="status">盤子上有 <strong>${total}</strong> 元</p>` : ""}
+      ${coach ? `<p class="math-coach" role="status">${coach.text}</p>` : counting ? `<p class="shop-total" role="status">盤子上有 <strong>${total}</strong> 元</p>` : ""}
       ${done ? `<div class="math-result">
         <p class="game-message" role="status">${caption}</p>
         <div class="actions">${stage ? holidayNextButton() : index + 1 < items.length ? button("shop-next", "下一樣", "primary button-large") : button("shop-finish", "看成績", "primary button-large")}</div>
       </div>` : `<div class="purse" aria-label="錢包">${purse}</div>
       ${caption ? `<p class="game-message" role="status">${caption}</p>` : ""}
-      <div class="actions">${button("shop-pay", stage ? "🪙 付錢" : "付錢", "primary button-large", "", !tray.length)}${helped ? "" : button("shop-hint", "一起數一數", "soft")}${stage ? button("holiday-math-skip", "跳過這題") : ""}</div>`}
+      <div class="actions">${button("shop-pay", stage ? "🪙 付錢" : "付錢", coach?.pay ? "primary button-large coach-pay" : "primary button-large", "", !tray.length)}${helped ? "" : button("shop-hint", "一起數一數", "soft")}${stage ? button("holiday-math-skip", "跳過這題") : ""}</div>`}
       </div>
     </div>
   </section>`;
@@ -1721,7 +1743,7 @@ function holidayEntryLabel(subject) {
   const run = holidayData.runs[subject];
   const title = holidayTitle[subject];
   if (!run) return `開始${title}闖關`;
-  if (run.pending.length) return `繼續${title}闖關`;
+  if (run.pending.length || pendingMathPractice(run)) return `繼續${title}闖關`;
   return holidayScore(run).passed ? `開始${title}闖關` : `${title}待重練`;
 }
 
@@ -1729,7 +1751,7 @@ function holidayNextButton() {
   const run = holidayRun();
   const stage = (screen === "play" ? practice : screen === "math-play" ? mathPlay : shopPlay)?.holiday;
   const index = currentHolidayIndex(run);
-  const next = index === null ? "完成這輪" : index === stage?.index ? "下一題" : "下一關";
+  const next = pendingMathPractice(run) ? "換一題試試" : index === null ? "完成這輪" : stage?.practice ? "回闖關" : index === stage?.index ? "下一題" : "下一關";
   return button("holiday-next", icon("play") + next, "primary button-large");
 }
 
@@ -1786,7 +1808,10 @@ function holidayChildResult() {
 function holidayChildDoneView() {
   const { passed, nextMath, title } = holidayChildResult();
   const mathRetry = !passed && holidaySubject === "math";
-  const easierMath = mathRetry && holidayMathLevel() < holidayRun().mathLevel;
+  const run = holidayRun();
+  const nextTopics = holidayMathTopicLevels(holidayData.mathTopics);
+  const easierMath = mathRetry && (holidayMathLevel() < run.mathLevel
+    || Object.entries(nextTopics).some(([topic, level]) => level < run.mathTopics?.[topic]));
   const retry = easierMath ? button("holiday-math-new", icon("play") + "換簡單一點再玩", "primary button-large")
     : button("holiday-retry", icon("play") + "再試幾題", "primary button-large");
   return `<section class="activity">
@@ -1947,7 +1972,8 @@ function holidayMathLevel() {
 }
 
 function makeHolidayMath() {
-  return makeHoliday(progress, "math", { mathLevel: holidayMathLevel() });
+  const mathTopics = holidayMathTopicLevels(holidayData.mathTopics, holidayData.latest.math?.run);
+  return makeHoliday(progress, "math", { mathLevel: holidayMathLevel(), mathTopics });
 }
 
 function startHoliday(subject) {
@@ -1960,6 +1986,7 @@ function startHoliday(subject) {
   }
   holidayData.lastSubject = subject;
   let run = holidayRun();
+  if (pendingMathPractice(run)) return openHolidayStage();
   if (run && !run.pending.length && !holidayScore(run).passed) {
     saveHoliday();
     return openHolidayResult();
@@ -1992,21 +2019,88 @@ function startHoliday(subject) {
 
 function settleHoliday(stage, outcome, key, withProgress = false) {
   const previous = holidayRun();
-  const run = finishHolidayQuestion(previous, stage.index, stage.questionIndex, outcome, key);
-  if (run === previous) return;
+  if (stage.practice) {
+    holidayData.runs.math = finishMathPractice(previous, stage.index);
+    saveHoliday();
+    return;
+  }
+  const scoredRun = finishHolidayQuestion(previous, stage.index, stage.questionIndex, outcome, key);
+  if (scoredRun === previous) return;
+  let run = scoredRun;
+  if (holidaySubject === "math" && (outcome === "hint" || outcome === "shown")
+    && !Object.hasOwn(run.mathPractice ?? {}, stage.index)) {
+    const related = makeRelatedHolidayMath(run, stage.index, previous.seen);
+    if (related) run = queueMathPractice(run, stage.index, related);
+  }
   holidayData.runs[holidaySubject] = run;
   if (!run.pending.length) {
-    holidayData.latest[holidaySubject] = { date: today(), run };
+    holidayData.latest[holidaySubject] = { date: today(), run: scoredRun };
     if (holidaySubject === "math") {
       const difficulty = updateHolidayMathDifficulty(holidayData.mathDifficulty, run);
       if (difficulty) holidayData.mathDifficulty = difficulty;
+      const topics = updateHolidayMathTopics(holidayData.mathTopics, run);
+      if (topics) holidayData.mathTopics = topics;
     }
   }
   saveHoliday({ withProgress });
 }
 
+function holidayStoryLimit(run, index) {
+  const topic = index === 2 ? "add" : "sub";
+  return [5, 7, 10][run.mathTopics?.[topic]] ?? 10;
+}
+
+function holidayShopQuiz(run, first, exclude, avoid) {
+  const items = holidayShopItems(run.mathTopics?.shop, first).filter(item => item.name !== avoid);
+  const unused = items.filter(item => !exclude.includes(item.name));
+  const pool = unused.length ? unused : items;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function makeRelatedHolidayMath(run, index, seen) {
+  const kind = run.stages[index];
+  if (kind === "shop") {
+    const item = holidayShopQuiz(run, false, seen, shopPlay.state.item.name);
+    return item && { key: item.name };
+  }
+  const source = mathPlay.state.fact;
+  const fact = kind === "story" ? pickStoryFact(math, source.type, { limit: holidayStoryLimit(run, index), exclude: [...seen, source.key] })
+    : pickRelatedFact(math, source, { exclude: seen });
+  return fact && fact.key !== source.key ? { key: fact.key, level: fact.level } : null;
+}
+
+function openHolidayMathPractice(run, { index, key, level }) {
+  const kind = run.stages[index];
+  const stage = { index, questionIndex: 0, count: 1, practice: true };
+  const coins = run.mathTopics?.shop === 0 ? [1] : shopCoins;
+  if (kind === "shop") {
+    const item = holidayShopItems(run.mathTopics?.shop).find(candidate => candidate.name === key);
+    if (item) {
+      shopPlay = { items: [item], index: 0, state: startShop(item, coins), results: [], holiday: stage };
+      open("shop-play");
+      holidayReplay(true);
+      return;
+    }
+  } else {
+    const story = kind === "story";
+    const pool = story ? storyPool(index === 2 ? "add" : "sub", holidayStoryLimit(run, index)) : levelFacts(level);
+    const fact = pool.find(candidate => candidate.key === key);
+    if (fact) {
+      const prepared = story ? { ...fact, story: true } : fact;
+      mathPlay = { facts: [prepared], index: 0, state: startMathQuestion(prepared), results: [], story, holiday: stage };
+      open("math-play");
+      holidayReplay(true);
+      return;
+    }
+  }
+  settleHoliday(stage, "skipped", key);
+  openHolidayStage();
+}
+
 function openHolidayStage(previous = null) {
   const run = holidayRun();
+  const extraPractice = pendingMathPractice(run);
+  if (extraPractice) return openHolidayMathPractice(run, extraPractice);
   const index = currentHolidayIndex(run);
   if (index === null) {
     practice = mathPlay = shopPlay = null;
@@ -2026,17 +2120,17 @@ function openHolidayStage(previous = null) {
       return;
     }
     if (kind === "shop") {
-      const available = shopItems.filter(item => !run.seen.includes(item.name) && (stage.questionIndex !== 0 || item.price >= 6));
-      const item = available[Math.floor(Math.random() * available.length)];
-      shopPlay = { items: [item], index: 0, state: startShop(item), results: [], holiday: stage };
+      const item = holidayShopQuiz(run, stage.questionIndex === 0, mathQuestionExclusions(run, index));
+      const coins = run.mathTopics?.shop === 0 ? [1] : shopCoins;
+      shopPlay = { items: [item], index: 0, state: startShop(item, coins), results: [], holiday: stage };
       open("shop-play");
       holidayReplay(true);
     } else {
       const story = kind === "story";
-      const exclude = [...run.seen, previous?.key];
+      const exclude = mathQuestionExclusions(run, index, previous?.key);
       const level = run.mathLevel ?? math.level;
       const review = index === 1 && plan[stage.questionIndex] === 2;
-      const fact = story ? pickStoryFact(math, index === 2 ? "add" : "sub", { exclude })
+      const fact = story ? pickStoryFact(math, index === 2 ? "add" : "sub", { exclude, limit: holidayStoryLimit(run, index) })
         : pickFact(math, review ? Math.max(0, level - 1) : level, { exclude });
       mathPlay = { facts: [fact], index: 0, state: startMathQuestion(fact), results: [], story, holiday: stage };
       open("math-play");
@@ -2076,6 +2170,7 @@ function holidayStageLabel(stage) {
 
 function holidayStageHeader(title, stage, fallback) {
   if (!stage) return fallback;
+  if (stage.practice) return activityHeader(title, "換一題試試 · 不計分", "⏸️ 先休息");
   return activityHeader(title, holidayStageLabel(stage), "⏸️ 先休息")
     + stepBar(stage.index + 1, holidayRun().stages.length, "關");
 }
@@ -2412,12 +2507,18 @@ function nextMathQuestion() {
 
 function answerMathKey(value) {
   const before = mathPlay.state;
-  const after = answerMath(before, Number(value));
+  const guide = mathPlay.holiday ? mathCountGuide(before) : null;
+  const keepCounting = Boolean(guide?.counted.length && guide.next !== undefined);
+  const after = answerMath(before, Number(value), { keepCounting });
   if (after === before) return;
   mathPlay.state = after;
   if (after.outcome === null) {
     render();
-    if (mathPlay.holiday) holidaySpeak("慢慢來。小狐狸陪你一個一個數，再選一次。", undefined, "hint");
+    if (mathPlay.holiday) {
+      const next = mathCountGuide(after)?.next;
+      if (next !== undefined) focusButton("math-count-cell", String(next));
+      holidaySpeak("慢慢來。小狐狸陪你一個一個數，再選一次。", undefined, "hint");
+    }
     else speak("我們一起數一數，再選一次。");
     return;
   }
@@ -2434,6 +2535,19 @@ function answerMathKey(value) {
   else speak(caption, delay);
   render();
   revealButton(mathPlay.holiday ? "holiday-next" : mathPlay.index + 1 < mathPlay.facts.length ? "math-next" : "math-finish");
+}
+
+function tapMathCountCell(index) {
+  if (screen !== "math-play" || !mathPlay?.holiday) return;
+  const after = countMathCell(mathPlay.state, Number(index));
+  if (after === mathPlay.state) return;
+  mathPlay.state = after;
+  const guide = mathCountGuide(after);
+  const words = foxRecording(speakable(`${guide.counted.length} 個。`));
+  if (settings.speech && words) playClip(words, () => {}, undefined, true);
+  render();
+  if (guide.next === undefined) focusButton("math-answer");
+  else focusButton("math-count-cell", String(guide.next));
 }
 
 function finishMath() {
@@ -2611,6 +2725,7 @@ const actions = {
     startMathRound();
   },
   "math-answer": answerMathKey,
+  "math-count-cell": tapMathCountCell,
   "math-hint": () => {
     mathPlay.state = useMathHint(mathPlay.state);
     render();

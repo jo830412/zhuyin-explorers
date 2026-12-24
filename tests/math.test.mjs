@@ -4,9 +4,53 @@ import {
   mathLevels, createMathProgress, normalizeMath, levelFacts, equationText, mathQuestionSpeech, mathAnswerSpeech,
   frameCells, answerPad, pickFact, makeMathRound, startMathQuestion, answerMath, recordMath, levelMastery,
   finishMathRound, troubleFacts, mathRoundSize, useMathHint, mathHintVisible, factLabel, mathFromTransfer,
-  countedKinds, makeStoryRound, toggleStoryBerry, storyPad, storySlots,
+  countedKinds, makeStoryRound, toggleStoryBerry, storyPad, storySlots, mathCoaching, pickRelatedFact, storyPool,
+  mathCountGuide, countMathCell,
 } from "../dist/math.js";
 import { createProgress, exportProgress, parseProgress } from "../dist/learning.js";
+
+test("guided counting starts on a wrong answer and accepts each dot only once in tap order", () => {
+  const fact = levelFacts(1).find(item => item.key === "3+2");
+  const start = startMathQuestion(fact);
+  assert.equal(mathCountGuide(start), null);
+  assert.equal(countMathCell(start, 0), start);
+  const missed = answerMath(start, 4);
+  assert.deepEqual(mathCountGuide(missed), { targets: [0, 1, 2, 3, 4], counted: [], next: 0 });
+  const once = countMathCell(missed, 3);
+  assert.equal(countMathCell(once, 3), once);
+  assert.equal(countMathCell(once, 8), once);
+  const twice = countMathCell(once, 0);
+  assert.deepEqual(mathCountGuide(twice), { targets: [0, 1, 2, 3, 4], counted: [3, 0], next: 1 });
+  assert.equal(answerMath(twice, 5).outcome, "hint");
+});
+
+test("guided subtraction counts only remaining dots and preserves partial counting during another wrong answer", () => {
+  const fact = levelFacts(3).find(item => item.key === "5-2");
+  const missed = answerMath(startMathQuestion(fact), 5);
+  assert.equal(countMathCell(missed, 3), missed);
+  const oneDot = countMathCell(missed, 0);
+  const wrongAgain = answerMath(oneDot, 2, { keepCounting: true });
+  assert.equal(wrongAgain.outcome, null);
+  assert.deepEqual(mathCountGuide(wrongAgain), { targets: [0, 1, 2], counted: [0], next: 1 });
+  assert.equal(answerMath(oneDot, 2).outcome, "shown");
+  const finished = countMathCell(countMathCell(wrongAgain, 1), 2);
+  assert.equal(mathCountGuide(finished).next, undefined);
+  assert.equal(answerMath(finished, 3).outcome, "hint");
+  const zero = levelFacts(3).find(item => item.key === "3-3");
+  assert.deepEqual(mathCountGuide(answerMath(startMathQuestion(zero), 1)), { targets: [], counted: [], next: undefined });
+});
+
+test("guided math practices the same kind of blank with different numbers", () => {
+  const original = levelFacts(6).find(fact => fact.key === "9-?=5");
+  const related = pickRelatedFact(createMathProgress(), original, { random: () => 0 });
+  assert.match(mathCoaching(original), /拿走/);
+  assert.equal(related.op, original.op);
+  assert.equal(related.blank, original.blank);
+  assert.notEqual(related.key, original.key);
+  assert.ok(storyPool("add", 5).every(fact => fact.answer <= 5));
+  assert.ok(storyPool("sub", 7).some(fact => fact.a === 7));
+  assert.ok(storyPool("sub", 7).every(fact => fact.a <= 7));
+});
 
 test("a strawberry round puts some in, eats some, then puts some in again", () => {
   const math = createMathProgress();

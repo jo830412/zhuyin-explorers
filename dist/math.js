@@ -186,6 +186,18 @@ export function countedKinds(fact) {
   return ["first"];
 }
 
+export function mathCoaching(fact) {
+  if (fact.type === "count") return "從第一個點開始，每個點只數一次。";
+  if (fact.type === "make10") return `先看已經有的 ${fact.a} 個點，再數還空著的格子。`;
+  if (fact.type === "missing") {
+    if (fact.op === "add") return "數虛線圈，看看缺了幾個點。";
+    return fact.blank === "first" ? "先數留下的點，再接著數拿走的點。" : "數標示拿走的位置，看看拿走了幾個。";
+  }
+  if (fact.type === "add") return fact.story ? `先數原本的 ${fact.a} 顆，再接著數新放進去的 ${fact.b} 顆。`
+    : `先數 ${fact.a} 個紅點，再接著數 ${fact.b} 個藍點。`;
+  return fact.story ? "空位是吃掉的，只數盤子裡還看得到的草莓。" : `拿走 ${fact.b} 個之後，只數留下的紅點。`;
+}
+
 /** 選答案要用的數字：會出現 0 的關卡才放 0。 */
 export function answerPad(level) {
   const id = mathLevels[level]?.id;
@@ -225,6 +237,14 @@ export function pickFact(math, level, { exclude = [], random = Math.random } = {
   return weightedPick(options, options.map(fact => factWeight(math, fact)), random);
 }
 
+export function pickRelatedFact(math, original, { exclude = [], random = Math.random } = {}) {
+  const related = levelFacts(original.level).filter(fact => fact.type === original.type && fact.op === original.op
+    && fact.blank === original.blank && fact.key !== original.key);
+  const fresh = related.filter(fact => !exclude.includes(fact.key));
+  const pool = fresh.length ? fresh : related;
+  return pool.length ? weightedPick(pool, pool.map(fact => factWeight(math, fact)), random) : null;
+}
+
 /** 一回合 5 題：大多是目前的關卡，第 3 題回頭複習一題前面的關卡（答錯過的優先）。 */
 export function makeMathRound(math, { level = math.level, random = Math.random } = {}) {
   const plan = Array(mathRoundSize).fill(level);
@@ -248,13 +268,13 @@ export function storyPad(fact) {
 }
 
 // 放進去的題目用 1～10 的加法（兩邊都至少 1 顆），吃掉的題目盤子裡至少 3 顆。
-function storyPool(type) {
-  if (type === "sub") return levelFacts(storyLevel).filter(fact => fact.a >= 3);
-  return [...levelFacts(addStoryLevel - 1), ...levelFacts(addStoryLevel)];
+export function storyPool(type, limit = 10) {
+  if (type === "sub") return levelFacts(storyLevel).filter(fact => fact.a >= 3 && fact.a <= limit);
+  return [...levelFacts(addStoryLevel - 1), ...levelFacts(addStoryLevel)].filter(fact => fact.answer <= limit);
 }
 
-export function pickStoryFact(math, type, { exclude = [], random = Math.random } = {}) {
-  const all = storyPool(type);
+export function pickStoryFact(math, type, { exclude = [], limit = 10, random = Math.random } = {}) {
+  const all = storyPool(type, limit);
   const fresh = all.filter(fact => !exclude.includes(fact.key));
   const pool = fresh.length ? fresh : all;
   return { ...weightedPick(pool, pool.map(fact => factWeight(math, fact)), random), story: true };
@@ -300,12 +320,27 @@ export function useMathHint(state) {
 
 export const mathHintVisible = state => state.helped || state.misses.length > 0 || state.outcome === "shown";
 
-/** 第一次答錯給提示（數點點），第二次答錯就看答案。 */
-export function answerMath(state, value) {
+/** 答錯後，十格框可以讓孩子逐一點數量、加法或減法的格子。 */
+export function mathCountGuide(state) {
+  const { fact, misses, outcome, countedCells: counted = [] } = state;
+  if (outcome !== null || !misses.length || fact.story || !["count", "add", "sub"].includes(fact.type)) return null;
+  const kinds = countedKinds(fact);
+  const targets = frameCells(fact).flatMap((cell, index) => kinds.includes(cell) ? [index] : []);
+  return { targets, counted, next: targets.find(index => !counted.includes(index)) };
+}
+
+export function countMathCell(state, index) {
+  const guide = mathCountGuide(state);
+  if (!guide?.targets.includes(index) || guide.counted.includes(index)) return state;
+  return { ...state, countedCells: [...guide.counted, index] };
+}
+
+/** 第二次答錯會顯示答案。已開始跟著數時，先讓孩子點完剩下的格子。 */
+export function answerMath(state, value, { keepCounting = false } = {}) {
   if (state.outcome !== null || state.misses.includes(value) || !storyReady(state)) return state;
   if (value === state.fact.answer) return { ...state, outcome: state.misses.length || state.helped ? "hint" : "first" };
   const misses = [...state.misses, value];
-  return { ...state, misses, outcome: misses.length >= 2 ? "shown" : null };
+  return { ...state, misses, outcome: misses.length >= 2 && !keepCounting ? "shown" : null };
 }
 
 export function recordMath(math, fact, outcome, day) {

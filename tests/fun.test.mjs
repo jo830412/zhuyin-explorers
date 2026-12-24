@@ -6,11 +6,24 @@ import { makeQuestion, practiceAvailability, startQuestion, solveQuestion, answe
 import { huntIdeas } from "../dist/practice-content.js";
 import {
   startMemory, flipMemory, closeMemory, memoryDone, memoryResults, traceScore, startTraceInput, traceInput,
-  shopItems, makeShopRound, startShop, addCoin, removeCoin, trayTotal, payShop, useShopHint, exactCoins,
+  shopItems, makeShopRound, startShop, addCoin, removeCoin, trayTotal, payShop, useShopHint, exactCoins, holidayShopItems, shopCoaching,
 } from "../dist/fun.js";
 
 const day = "2026-12-02";
 const dist = new URL("../dist/", import.meta.url);
+
+test("beginner shop coaching and the demonstration both use only one-dollar coins", () => {
+  const item = holidayShopItems(0).find(product => product.price === 5);
+  const start = startShop(item, [1]);
+  assert.equal(addCoin(start, 5), start);
+  const wrong = payShop(addCoin(start, 1));
+  assert.match(shopCoaching(wrong).text, /還差 4 元/);
+  assert.equal(shopCoaching(wrong).coin, 1);
+  assert.deepEqual(payShop(wrong).tray, [1, 1, 1, 1, 1]);
+  const tooMuch = addCoin(startShop(shopItems[1]), 5);
+  assert.equal(shopCoaching(tooMuch).index, 0);
+  assert.ok(holidayShopItems(1, true).every(product => product.price >= 6 && product.price <= 7));
+});
 
 // 只學過這些音（createProgress 預設的 ㄈ、ㄊ 也拿掉）。
 function learned(symbols) {

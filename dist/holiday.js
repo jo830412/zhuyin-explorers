@@ -13,16 +13,21 @@ const stageSize = (kind, newCount) => kind === "bubble" ? Math.max(size.bubble, 
 const points = { first: 100, hint: 50, shown: 0, skipped: 0 };
 const isKey = key => typeof key === "string" && key.length <= 120;
 const isMathLevel = level => Number.isInteger(level) && level >= 0 && level < mathLevels.length;
+const mathTopicNames = ["add", "sub", "shop"];
+const isTopicLevel = level => Number.isInteger(level) && level >= 0 && level <= 2;
+const validDifficulty = (value, isLevel, total) => isLevel(value?.level) && Array.isArray(value.recent)
+  && value.recent.length <= 2 && value.recent.every(first => Number.isInteger(first) && first >= 0 && first <= total);
 export const holidayIsPractice = (run, index) => run.child === true && ["trace", "hunt"].includes(run.stages[index]);
 const hasOutcome = outcome => typeof outcome === "string" && Object.hasOwn(points, outcome);
 const average = answers => answers.reduce((sum, answer) => sum + points[answer], 0) / answers.length;
 export const emptyHoliday = () => ({ runs: {}, latest: {} });
 
-export function makeHoliday(progress, subject = "zhuyin", { newSounds = [], mathLevel } = {}) {
+export function makeHoliday(progress, subject = "zhuyin", { newSounds = [], mathLevel, mathTopics } = {}) {
   const stages = route[subject].filter(kind => subject === "math" || practiceAvailability(progress, kind).ready);
   const focus = stages.includes("bubble") ? newSounds : [];
   return { child: true, keys: stages.map(() => null), stages, counts: stages.map(kind => stageSize(kind, focus.length)),
     ...(focus.length ? { newSounds: [...focus] } : {}), ...(subject === "math" && isMathLevel(mathLevel) ? { mathLevel } : {}),
+    ...(subject === "math" && mathTopics ? { mathTopics: { ...mathTopics } } : {}),
     results: stages.map(() => null),
     pending: stages.map((_, i) => i), partial: [], seen: [], attempt: 1 };
 }
@@ -35,12 +40,21 @@ function restoreRun(saved, subject, finished = false) {
     : saved;
   const expected = route[subject].filter(kind => run.stages.includes(kind));
   const focus = run.newSounds;
+  const validTopics = run.mathTopics === undefined || (subject === "math"
+    && mathTopicNames.every(topic => isTopicLevel(run.mathTopics?.[topic])));
+  const practice = run.mathPractice;
+  const validPractice = practice === undefined || (subject === "math" && practice && typeof practice === "object"
+    && !Array.isArray(practice) && Object.entries(practice).every(([index, item]) => /^[0-4]$/.test(index)
+      && (item === null || (isKey(item?.key) && (index === "4" || isMathLevel(item.level))
+        && (item.done === undefined || item.done === true))))
+    && Object.values(practice).filter(item => item && !item.done).length <= 1);
   const validFocus = focus === undefined || (run.child === true && expected.includes("bubble")
     && Array.isArray(focus) && focus.length > 0 && new Set(focus).size === focus.length
     && focus.every(symbol => typeof symbol === "string" && Object.hasOwn(cardBySymbol, symbol)));
   const valid = run.stages.length === expected.length && expected.every((kind, i) => kind === run.stages[i])
     && (subject !== "math" || expected.length === route.math.length)
     && (run.mathLevel === undefined || (subject === "math" && isMathLevel(run.mathLevel)))
+    && validTopics && validPractice
     && Number.isSafeInteger(run.attempt) && run.attempt >= 1
     && validFocus
     && Array.isArray(run.counts) && run.counts.length === expected.length
@@ -67,10 +81,9 @@ export function readHoliday(storage) {
     const saved = JSON.parse(storage.getItem(holidayStorageKey));
     if (Object.hasOwn(route, saved?.lastSubject)) data.lastSubject = saved.lastSubject;
     const difficulty = saved?.mathDifficulty;
-    if (isMathLevel(difficulty?.level) && Array.isArray(difficulty.recent) && difficulty.recent.length <= 2
-      && difficulty.recent.every(first => Number.isInteger(first) && first >= 0 && first <= 5)) {
-      data.mathDifficulty = difficulty;
-    }
+    if (validDifficulty(difficulty, isMathLevel, 5)) data.mathDifficulty = difficulty;
+    const topics = saved?.mathTopics;
+    if (mathTopicNames.every(topic => validDifficulty(topics?.[topic], isTopicLevel, 3))) data.mathTopics = topics;
     for (const subject of Object.keys(route)) {
       const run = restoreRun(saved?.runs?.[subject], subject);
       if (run) data.runs[subject] = run;
@@ -84,20 +97,60 @@ export function readHoliday(storage) {
   return data;
 }
 
+function adjustDifficulty(previous, level, first, { strong, weak, max }) {
+  if (previous && previous.level !== level) return previous;
+  const recent = [...(previous?.recent ?? []), first].slice(-2);
+  if (recent.length === 2) {
+    if (level < max && recent.every(count => count >= strong)) return { level: level + 1, recent: [] };
+    if (level > 0 && recent.every(count => count <= weak)) return { level: level - 1, recent: [] };
+  }
+  return { level, recent };
+}
+
+const firstAnswers = answers => answers.filter(answer => answer === "first").length;
+
 /** 只以一輪首次完成時的 5 題同級數字練習決定下輪難度。 */
 export function updateHolidayMathDifficulty(difficulty, run) {
   const level = run.mathLevel;
-  if (!isMathLevel(level) || run.attempt !== 1 || run.pending.length || (difficulty && difficulty.level !== level)) return difficulty;
+  if (!isMathLevel(level) || run.attempt !== 1 || run.pending.length) return difficulty;
 
   const answers = [...run.results[0], ...run.results[1].slice(0, -1)];
   if (answers.length !== 5) return difficulty;
-  const first = answers.filter(answer => answer === "first").length;
-  const recent = [...(difficulty?.recent ?? []), first].slice(-2);
-  if (recent.length === 2) {
-    if (level + 1 < mathLevels.length && recent.every(count => count >= 4)) return { level: level + 1, recent: [] };
-    if (level > 0 && recent.every(count => count <= 2)) return { level: level - 1, recent: [] };
-  }
-  return { level, recent };
+  return adjustDifficulty(difficulty, level, firstAnswers(answers), { strong: 4, weak: 2, max: mathLevels.length - 1 });
+}
+
+export function holidayMathTopicLevels(topics, latest) {
+  return Object.fromEntries(mathTopicNames.map((topic, position) => {
+    const answers = latest?.attempt === 1 ? latest.results[position + 2] : null;
+    const startingLevel = answers?.length === 3 ? Math.max(0, firstAnswers(answers) - 1) : 0;
+    return [topic, topics?.[topic]?.level ?? startingLevel];
+  }));
+}
+
+export function updateHolidayMathTopics(previous, run) {
+  if (!run.mathTopics || run.attempt !== 1 || run.pending.length || run.results.slice(2).some(answers => answers.length !== 3)) return previous;
+  return Object.fromEntries(mathTopicNames.map((topic, position) => [topic, adjustDifficulty(previous?.[topic], run.mathTopics[topic],
+    firstAnswers(run.results[position + 2]), { strong: 3, weak: 1, max: 2 })]));
+}
+
+export function queueMathPractice(run, index, item) {
+  if (Object.hasOwn(run.mathPractice ?? {}, index)) return run;
+  return { ...run, mathPractice: { ...run.mathPractice, [index]: item } };
+}
+
+export function pendingMathPractice(run) {
+  const pending = Object.entries(run?.mathPractice ?? {}).find(([, item]) => item && !item.done);
+  if (pending) return { index: Number(pending[0]), ...pending[1] };
+}
+
+export function finishMathPractice(run, index) {
+  const practice = run.mathPractice?.[index];
+  if (!practice || practice.done) return run;
+  return { ...run, mathPractice: { ...run.mathPractice, [index]: { ...practice, done: true } } };
+}
+
+export function mathQuestionExclusions(run, index, previousKey) {
+  return [...run.seen, previousKey, run.mathPractice?.[index]?.key].filter(Boolean);
 }
 
 export function currentHolidayIndex(run) {
@@ -160,7 +213,7 @@ export function holidayResumeSubject(data, day) {
   const order = data.lastSubject === "math" ? ["math", "zhuyin"] : ["zhuyin", "math"];
   for (const subject of order) {
     const run = data.runs[subject];
-    if (run && (run.pending.length || !holidayScore(run).passed)) return subject;
+    if (run && (run.pending.length || pendingMathPractice(run) || !holidayScore(run).passed)) return subject;
   }
   if (data.latest.zhuyin?.date === day && data.latest.math?.date !== day) return "math";
   return "zhuyin";
